@@ -3,3 +3,7 @@ tools/fake-tiles/
 tools/screenshots/
 __pycache__/
 .DS_Store
+
+# 私人對話記憶（不進公開 repo）
+CLAUDE.local.md
+_對話記憶/
