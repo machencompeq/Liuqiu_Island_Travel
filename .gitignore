@@ -1,0 +1,5 @@
+node_modules/
+tools/fake-tiles/
+tools/screenshots/
+__pycache__/
+.DS_Store
