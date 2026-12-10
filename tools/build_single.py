@@ -17,7 +17,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ORDER = ['data', 'geo', 'photos', 'camera', 'models', 'app']        # 相依順序：被 import 的排前面
+ORDER = ['data', 'geo', 'photos', 'album', 'trips', 'store', 'camera', 'models', 'app']        # 相依順序：被 import 的排前面
 MIME = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 
 
@@ -38,6 +38,12 @@ def main():
             # { src:'assets/photos/…', remote:'https://…' } → src 直接用遠端網址
             src = re.sub(r"src:'assets/photos/[^']*',\s*remote:'([^']*)'", r"src:'\1', remote:'\1'", src)
             src = src.replace('assets/binwan.jpg', data_uri(ROOT / 'assets/binwan.jpg'))
+        if name == 'album':
+            # 烘進網站的自己的照片是本機檔（assets/memories/…），單檔版帶不走 → 只留旅程與打卡紀錄
+            m = re.search(r'export const ALBUM = (\{.*\});', src)
+            assert m, 'album.js 的格式變了，請同步修改 build_single.py'
+            alb = json.loads(m.group(1)); alb['photos'] = {}
+            src = src[:m.start(1)] + json.dumps(alb, ensure_ascii=False) + src[m.end(1):]
         mods[name] = src
 
     loader = '''

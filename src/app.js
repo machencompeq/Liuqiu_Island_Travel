@@ -5,11 +5,14 @@
  */
 import * as THREE from 'three';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CONFIG, DAY_COLORS, SPOTS, ITINERARY, TURTLE_SPOTS, TURTLE_INFO, SNORKEL } from './data.js';
+import { CONFIG, DAY_COLORS, SPOTS, ITINERARY, TURTLE_SPOTS, TURTLE_INFO, SNORKEL, GEMS_INFO, PHOTO_GUIDE } from './data.js';
 import { GEO } from './geo.js';
 import { PHOTOS } from './photos.js';
 import { MapCamera } from './camera.js';
 import { BUILD, makeTurtle, ferryBoat, scooter } from './models.js';
+import { ALBUM } from './album.js';
+import { listTrips, loadDays as loadTripDays, saveDays, tripDates, parseDate, createTrip, renameTrip, deleteTrip, upsertTrip, currentTripId, setCurrentTrip, visitedOf, setVisited } from './trips.js';
+import { dbAll, dbPut, dbUpdate, dbDel, dbOk, askPersist, prepPhoto, zipStore, unzip } from './store.js';
 
 /* =====================================================================
  * 2. 工具
@@ -41,13 +44,11 @@ function loadImg(url, ms = 20000) { return new Promise((res, rej) => { const im 
  * ===================================================================== */
 const spotById = Object.fromEntries(SPOTS.map(s => [s.id, s]));
 const clone = o => JSON.parse(JSON.stringify(o));
-function loadDays() {
-  try { const raw = localStorage.getItem(CONFIG.STORAGE_KEY); if (raw) { const d = JSON.parse(raw);
-    if (Array.isArray(d) && d.length === ITINERARY.length && d.every(x => Array.isArray(x.stops) && x.stops.every(st => spotById[st.s]))) return d; } } catch (e) {}
-  return clone(ITINERARY);
-}
-const state = { days: loadDays(), active: -1, cursor: 0, hovered: null, base: 'vector', g3d: false, cine: false };   // active -1 = 地圖總覽
-function save() { try { localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(state.days)); } catch (e) {} }
+const validDays = d => Array.isArray(d) && d.every(x => x && Array.isArray(x.stops) && x.stops.every(st => st && spotById[st.s]));
+let trip = listTrips().find(t => t.id === currentTripId()) || listTrips()[0];                     // 目前這趟旅程（trips.js）
+const dayColor = i => DAY_COLORS[((i % DAY_COLORS.length) + DAY_COLORS.length) % DAY_COLORS.length];   // 天數比顏色多時循環使用
+const state = { days: loadTripDays(trip, validDays), active: -1, cursor: 0, hovered: null, base: 'vector', g3d: false, cine: false };   // active -1 = 地圖總覽
+function save() { saveDays(trip, state.days); }
 const day = () => state.days[state.active];
 const isOverview = () => state.active < 0;
 const usedAnywhere = () => new Set(state.days.flatMap(d => d.stops.map(st => st.s)));
@@ -66,6 +67,7 @@ const SKY = { zen: new THREE.Color(0x2567be), hor: new THREE.Color(0xc9dfee), su
 const FOG_N = 1400, FOG_F = 11000; scene.fog = new THREE.Fog(SKY.hor, FOG_N, FOG_F);
 const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 1, 26000);
 const SUN_DIR = new THREE.Vector3(.52, .6, .61).normalize();      // 太陽在東南方，和衛星影像裡的陰影方向接近
+const LIGHT_DIR = SUN_DIR.clone();                                  // 平行光（陰影）的方向：白天 = 太陽（太低時墊高，影子才不會無限長），晚上 = 月亮。SUN_DIR = 天空裡那顆發光體的真實方向
 const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x6b6a5a, 1.45); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2dc, 2.7); sun.castShadow = true; sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048); sun.shadow.bias = -.0006; sun.shadow.normalBias = .04; scene.add(sun, sun.target);
 const SKY_GLSL = `uniform vec3 uZen, uHor, uSun, uSunC;
@@ -74,14 +76,16 @@ const SKY_GLSL = `uniform vec3 uZen, uHor, uSun, uSunC;
 const NOISE_GLSL = `float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0)), f.x), f.y); }
   float fbm(vec2 p){ float s = 0.0, a = .5; for(int i = 0; i < 5; i++){ s += a * ns(p); p = p * 2.03 + 11.7; a *= .5; } return s; }`;
-const skyUniforms = { uZen: { value: SKY.zen }, uHor: { value: SKY.hor }, uSun: { value: SUN_DIR }, uSunC: { value: SKY.sun }, uTime: { value: 0 } };
+const skyUniforms = { uZen: { value: SKY.zen }, uHor: { value: SKY.hor }, uSun: { value: SUN_DIR }, uSunC: { value: SKY.sun }, uTime: { value: 0 }, uNight: { value: 0 }, uCloudC: { value: new THREE.Color(1, .985, .96) } };   // uNight = 星星亮度（0 白天、1 深夜）
 const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false, uniforms: skyUniforms,
   vertexShader: `varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-  fragmentShader: `uniform float uTime; varying vec3 vD; ${SKY_GLSL} ${NOISE_GLSL}
+  fragmentShader: `uniform float uTime, uNight; uniform vec3 uCloudC; varying vec3 vD; ${SKY_GLSL} ${NOISE_GLSL}
     void main(){ vec3 d = normalize(vD); vec3 c = skyColor(d);
+      if(uNight > .01 && d.y > 0.0){ vec3 q = d * 150.0, id = floor(q), f = fract(q) - .5; float h = fract(sin(dot(id, vec3(12.9898, 78.233, 37.719))) * 43758.5453);          // 星星：把方向切成小格，少數幾格亮一點
+        c += vec3(.86, .92, 1.0) * step(.9935, h) * (1.0 - smoothstep(0.0, .2, length(f))) * (.65 + .35 * sin(uTime * 2.2 + h * 90.0)) * uNight * smoothstep(0.0, .14, d.y) * 1.7; }
       if(d.y > .012){ vec2 p = d.xz / (d.y + .16) * 1.25 + vec2(uTime * .0035, uTime * .0012); float n = fbm(p * 1.4), n2 = fbm(p * 3.1 + 7.0);
         float cl = smoothstep(.5, .78, n * .8 + n2 * .28) * smoothstep(.012, .2, d.y); float lit = .78 + .3 * pow(max(dot(d, uSun), 0.0), 3.0) + .12 * n2;
-        c = mix(c, vec3(1.0, .985, .96) * lit, cl * .82); }
+        c = mix(c, uCloudC * lit, cl * .82); }
       gl_FragColor = vec4(c, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -132,7 +136,17 @@ const MAX_TEX = Math.min(renderer.capabilities.maxTextureSize, MOBILE ? 2048 : T
 function makePatch(name, rect, nx, nz, yFn, shadow) {
   const geo = new THREE.PlaneGeometry(rect.w, rect.d, nx, nz); geo.rotateX(-Math.PI / 2); geo.translate(rect.x0 + rect.w / 2, 0, rect.z0 + rect.d / 2);
   const p = geo.attributes.position; for (let i = 0; i < p.count; i++) p.setY(i, yFn(p.getX(i), p.getZ(i))); geo.computeVertexNormals();
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff }), mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.castShadow = !!shadow; mesh.name = name; scene.add(mesh);
+  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff }), mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true;
+  if (name !== 'region') mat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vXlqW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvXlqW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 vXlqW;
+      float xlqH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float xlqN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(xlqH(i), xlqH(i + vec2(1.0, 0.0)), f.x), mix(xlqH(i + vec2(0.0, 1.0)), xlqH(i + vec2(1.0, 1.0)), f.x), f.y); }`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      { float xd = length(cameraPosition - vXlqW), xk = 1.0 - smoothstep(5.0, 30.0, xd);
+        if(xk > 0.0){ float xn = xlqN(vXlqW.xz * 9.0) * .55 + xlqN(vXlqW.xz * 31.0) * .3 + xlqN(vXlqW.xz * 2.2) * .15;
+          diffuseColor.rgb *= max(1.0 + (xn - .5) * .34 * xk, 0.0); } }`); }; mesh.castShadow = !!shadow; mesh.name = name; scene.add(mesh);
   const patch = { name, rect, mesh, mat, cv: null, kind: 'vector', small: null,
     setCanvas(cv, kind) { const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter;
       mat.map?.dispose(); mat.map = t; mat.needsUpdate = true; patch.cv = cv; patch.kind = kind; patch.small = null; },
@@ -189,9 +203,9 @@ const waterMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false
   uniforms: { ...skyUniforms, uSdf: { value: null }, uDg: { value: null }, uReg: { value: null }, uFogC: { value: SKY.hor }, uFog: { value: new THREE.Vector2(FOG_N, FOG_F) },
     uG: { value: new THREE.Vector4(G_RECT.x0, G_RECT.z0, G_RECT.w, G_RECT.d) }, uIs: { value: new THREE.Vector4(IS_RECT.x0, IS_RECT.z0, IS_RECT.x1, IS_RECT.z1) },
     uDgR: { value: new THREE.Vector4(DG_RECT.x0, DG_RECT.z0, DG_RECT.x1, DG_RECT.z1) }, uRgR: { value: new THREE.Vector4(RG_RECT.x0, RG_RECT.z0, RG_RECT.w, RG_RECT.d) },
-    uDeep: { value: new THREE.Color(0x0a3560) }, uMid: { value: new THREE.Color(0x136a92) }, uShal: { value: new THREE.Color(0x44cfc4) }, uPx: { value: .001 }, uClear: { value: 1 } },
+    uDeep: { value: new THREE.Color(0x0a3560) }, uMid: { value: new THREE.Color(0x136a92) }, uShal: { value: new THREE.Color(0x44cfc4) }, uPx: { value: .001 }, uClear: { value: 1 }, uLit: { value: 1 } },
   vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-  fragmentShader: `uniform float uTime, uPx, uClear; uniform sampler2D uSdf, uDg, uReg; uniform vec3 uFogC, uDeep, uMid, uShal; uniform vec2 uFog; uniform vec4 uG, uIs, uDgR, uRgR; varying vec3 vW;
+  fragmentShader: `uniform float uTime, uPx, uClear, uLit; uniform sampler2D uSdf, uDg, uReg; uniform vec3 uFogC, uDeep, uMid, uShal; uniform vec2 uFog; uniform vec4 uG, uIs, uDgR, uRgR; varying vec3 vW;
     ${SKY_GLSL} ${NOISE_GLSL}
     vec2 tuv(vec2 f){ return (f * 511.0 + .5) / 512.0; }
     // 六道方向不同的波：回傳水面斜率。先用雜訊把座標扭一下（不然幾道正弦波疊起來會變成規則的格子），
@@ -214,7 +228,7 @@ const waterMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false
       float shallow = 1.0 - smoothstep(0.0, 24.0, sea);
       vec3 body = mix(uDeep, uMid, smoothstep(0.0, .7, shallow)); body = mix(body, uShal, smoothstep(.62, 1.0, shallow));
       body *= .86 + .28 * ns(vW.xz * .0037 + vec2(uTime * .004, 0.0)) * ns(vW.xz * .0011 + 5.0) * 2.0;
-      body = max(body + vec3(.02, .07, .06) * clamp((gr.x * .8 + gr.y * .6) * 2.0, -.35, 1.0), vec3(0.0));                       // 波峰透光
+      body = max(body + vec3(.02, .07, .06) * clamp((gr.x * .8 + gr.y * .6) * 2.0, -.35, 1.0), vec3(0.0)) * uLit;                       // 波峰透光
       float fr = .02 + .98 * pow(1.0 - max(dot(N, V), 0.0), 5.0); vec3 R = reflect(-V, N); R.y = abs(R.y);
       vec3 col = mix(body, skyColor(R), fr * .9);
       float sd = max(dot(R, uSun), 0.0), spark = pow(sd, 420.0) * 7.0 * (1.0 - smoothstep(.25, 1.6, lod)) + pow(sd, 48.0) * mix(.26, .09, smoothstep(.4, 3.0, lod)); col += uSunC * spark;
@@ -223,7 +237,7 @@ const waterMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false
       if(sea < 9.0 && sea > -.2){ float n1 = ns(vW.xz * 1.9 + uTime * .12), n2 = ns(vW.xz * .32 - uTime * .05);
         foam = (1.0 - smoothstep(.1, 1.5, sea + (n1 - .5) * 1.5 + sin(uTime * .9 + n2 * 9.0) * .35)) * (.55 + .45 * n1);
         float ln = sin(sea * 2.4 - uTime * 1.25 + n2 * 7.0); foam += smoothstep(.78, 1.0, ln) * (1.0 - smoothstep(1.2, 8.0, sea)) * smoothstep(.25, .6, n1) * .7; foam = clamp(foam, 0.0, 1.0); }
-      col = mix(col, vec3(1.0), foam * .9);
+      col = mix(col, vec3(mix(uLit, 1.0, .1)), foam * .9);
       // 透明度：遠景靠高程判斷陸地；小琉球與東港的影像範圍內，淺水讓底下的衛星影像（珊瑚礁、港灣）透出來
       vec2 fr2 = (vW.xz - uRgR.xy) / uRgR.zw; float land = 0.0; if(fr2.x > 0.0 && fr2.y > 0.0 && fr2.x < 1.0 && fr2.y < 1.0) land = smoothstep(.15, .8, texture2D(uReg, tuv(fr2)).r);
       float a = .95 * (1.0 - land);
@@ -239,21 +253,83 @@ const waterMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false
     }` });
 const water = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), waterMat); water.rotation.x = -Math.PI / 2; water.renderOrder = 2; water.frustumCulled = false; scene.add(water);
 
+/* ---------- 4-7 時間與光線：依日期與時間算出真實的太陽方位，天空、海面、燈光跟著換 ---------- */
+const TZ = 8, D2R = Math.PI / 180;
+/** 太陽位置（NOAA 的近似公式，日出日落大約準到 1–2 分鐘）。date = 當地日期，h = 當地時間（小時，可帶小數）
+ *  回傳 el 仰角、az 方位角（度；北 = 0、順時針）、rise／set 日出日落（小時） */
+function solar(date, h) {
+  const N = Math.round((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - new Date(date.getFullYear(), 0, 1)) / 864e5) + 1, g = 2 * Math.PI / 365 * (N - 1 + (h - 12) / 24);
+  const eq = 229.18 * (.000075 + .001868 * Math.cos(g) - .032077 * Math.sin(g) - .014615 * Math.cos(2 * g) - .040849 * Math.sin(2 * g));
+  const dec = .006918 - .399912 * Math.cos(g) + .070257 * Math.sin(g) - .006758 * Math.cos(2 * g) + .000907 * Math.sin(2 * g) - .002697 * Math.cos(3 * g) + .00148 * Math.sin(3 * g);
+  const lat = CONFIG.ORIGIN.lat * D2R, lon = CONFIG.ORIGIN.lon, ha = ((h * 60 + eq + 4 * lon - 60 * TZ) / 4 - 180) * D2R;
+  const el = Math.asin(clamp(Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha), -1, 1)), az = Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(lat) - Math.tan(dec) * Math.cos(lat)) + Math.PI;
+  const h0 = Math.acos(clamp((Math.cos(90.833 * D2R) - Math.sin(lat) * Math.sin(dec)) / (Math.cos(lat) * Math.cos(dec)), -1, 1)) / D2R, noon = (720 - 4 * lon - eq) / 60 + TZ;
+  return { el: el / D2R, az: ((az / D2R) % 360 + 360) % 360, rise: noon - h0 / 15, set: noon + h0 / 15 };
+}
+// 太陽仰角（度）→ 天頂、地平線、日／月圓盤、平行光顏色與強度、環境光（天、地、強度）、海面亮度、雲、星星。中間用線性內插
+const TOD_KEYS = [
+  { el: -18, zen: 0x040916, hor: 0x0c1a33, disc: 0x93a6cf, light: 0x8fa8d8, li: .36, hs: 0x5d74a8, hg: 0x0b0f1a, hi: .34, sea: .16, cloud: 0x1a2740, star: 1 },
+  { el: -9, zen: 0x091638, hor: 0x1d2748, disc: 0x93a6cf, light: 0x8fa8d8, li: .3, hs: 0x6378a8, hg: 0x11131c, hi: .38, sea: .19, cloud: 0x252d49, star: .9 },
+  { el: -5, zen: 0x14306a, hor: 0x8a5a66, disc: 0x000000, light: 0xb89aa8, li: 0, hs: 0x8a8cb4, hg: 0x25222a, hi: .52, sea: .3, cloud: 0x7a5560, star: .4 },
+  { el: -2, zen: 0x1e3f7e, hor: 0xe8855a, disc: 0xff7a3c, light: 0xff9460, li: .1, hs: 0xb9a5bd, hg: 0x3c3230, hi: .74, sea: .48, cloud: 0xd87f6a, star: .1 },
+  { el: 2, zen: 0x2a5aa6, hor: 0xf6b07a, disc: 0xffa860, light: 0xffa468, li: 1.5, hs: 0xdccfd8, hg: 0x574c42, hi: 1.0, sea: .72, cloud: 0xffc9a0, star: 0 },
+  { el: 9, zen: 0x2a63b6, hor: 0xe9d3b4, disc: 0xffd9a8, light: 0xffd2a0, li: 2.3, hs: 0xe6e6ee, hg: 0x655d50, hi: 1.3, sea: .93, cloud: 0xffeedd, star: 0 },
+  { el: 24, zen: 0x2567be, hor: 0xc9dfee, disc: 0xfff0d2, light: 0xfff2dc, li: 2.7, hs: 0xeaf4ff, hg: 0x6b6a5a, hi: 1.45, sea: 1, cloud: 0xfffbf5, star: 0 } ];
+const dirOf = (el, az, out) => out.set(Math.cos(el * D2R) * Math.sin(az * D2R), Math.sin(el * D2R), -Math.cos(el * D2R) * Math.cos(az * D2R));     // 場景座標：x 東、z 南
+const MOON_DIR = dirOf(52, 125, new THREE.Vector3()), _ca = new THREE.Color(), _cb = new THREE.Color();      // 月亮只是示意（固定在東南方高空），不是真實月相與位置
+const LS_TOD = 'xlq3d-sun-follow';
+const tod = { h: 10.5, date: parseDate(trip.start), follow: (() => { try { return localStorage.getItem(LS_TOD) !== 'off'; } catch (e) { return true; } })(), play: false, tw: null, saved: null, el: 45, az: 150, rise: 6.6, set: 17.7, shadowDir: new THREE.Vector3() };
+function applyTime() {
+  const s = solar(tod.date, tod.h), K = TOD_KEYS; Object.assign(tod, { el: s.el, az: s.az, rise: s.rise, set: s.set });
+  let i = 0; while (i < K.length - 2 && s.el > K[i + 1].el) i++; const a = K[i], b = K[i + 1], f = clamp((s.el - a.el) / (b.el - a.el), 0, 1), num = k => a[k] + (b[k] - a[k]) * f, col = (out, k) => out.lerpColors(_ca.setHex(a[k]), _cb.setHex(b[k]), f);
+  col(SKY.zen, 'zen'); col(SKY.hor, 'hor'); col(SKY.sun, 'disc'); col(skyUniforms.uCloudC.value, 'cloud'); scene.fog.color.copy(SKY.hor);
+  col(sun.color, 'light'); sun.intensity = num('li'); col(hemi.color, 'hs'); col(hemi.groundColor, 'hg'); hemi.intensity = num('hi'); waterMat.uniforms.uLit.value = num('sea'); skyUniforms.uNight.value = num('star'); if (lampPts) { lampPts.visible = skyUniforms.uNight.value > .02; lampPts.material.uniforms.uScale.value = renderer.domElement.height * .8; }
+  if (s.el < -5) { SUN_DIR.copy(MOON_DIR); LIGHT_DIR.copy(MOON_DIR); } else { dirOf(s.el, s.az, SUN_DIR); dirOf(Math.max(s.el, 9), s.az, LIGHT_DIR); }
+  if (LIGHT_DIR.angleTo(tod.shadowDir) > .02) { tod.shadowDir.copy(LIGHT_DIR); shadowDirty = true; }
+}
+const hhmm = h => { const m = Math.round(((h % 24) + 24) % 24 * 60) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+const phaseName = () => tod.el < -6 ? '夜晚' : tod.el < -.8 ? (tod.h < 12 ? '破曉' : '黃昏') : tod.el < 9 ? (tod.h < 12 ? '日出・晨光' : '夕陽・金黃時刻') : '白天';
+function updateTimeUI() { const t = hhmm(tod.h); $('#btnTimeT').textContent = t; $('#btnTime').classList.toggle('night', tod.el < -1); $('#tbNow').textContent = t; $('#tbPhase').textContent = phaseName();
+  const r = $('#tbRange'); if (document.activeElement !== r) r.value = tod.h; $('#tbPlay').classList.toggle('on', tod.play); $('#tbPlay').textContent = tod.play ? '■ 停止' : '▶ 快轉一天';
+  $('#tbSun').textContent = `${tod.date.getMonth() + 1}/${tod.date.getDate()} 小琉球：日出約 ${hhmm(tod.rise)}・日落約 ${hhmm(tod.set)}（用經緯度算的；月亮只是示意）`; }
+/** 把場景時間換成 h 點（dur 秒內漸變；0 = 立刻） */
+function setTime(h, dur = 1.2) { tod.tw && tod.tw.kill(); tod.tw = null; h = ((h % 24) + 24) % 24;
+  if (!dur || !window.gsap) { tod.h = h; applyTime(); updateTimeUI(); return; }
+  tod.tw = gsap.to(tod, { h, duration: dur, ease: 'power2.inOut', onUpdate: () => { applyTime(); updateTimeUI(); }, onComplete: () => { tod.tw = null; } }); }
+const stopHour = st => { const m = /(\d{1,2})[:：](\d{2})/.exec((st && st.t) || ''); return m ? +m[1] + m[2] / 60 : null; };
+/** 行程 → 光線：換到某一天、點某一站時，日期與時間跟著換（可在「時間與光線」關掉） */
+function sunFollow(st, di, tell) { const d0 = parseDate(trip.start), date = di != null && di >= 0 ? new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + di) : d0, changed = +date !== +tod.date; tod.date = date;
+  if (!tod.follow || tod.play) { if (changed) { applyTime(); updateTimeUI(); } return; }
+  const h = st ? stopHour(st) : 10.5; if (h == null) { if (changed) { applyTime(); updateTimeUI(); } return; }
+  if (tell && Math.abs(h - tod.h) > 1.5 && !sunFollow.told) { sunFollow.told = true; toast(`光線換成這一站的時間（${hhmm(h)}）。右下角的太陽按鈕可以自己調，也可以關掉這個功能`); }
+  setTime(h); }
+{ const box = $('#timeBox'), btn = $('#btnTime'), place = () => { const r = btn.getBoundingClientRect(), w = box.offsetWidth, hgt = box.offsetHeight; box.style.left = clamp(r.left - w - 10, 10, innerWidth - w - 10) + 'px'; box.style.top = clamp(r.top + r.height / 2 - hgt / 2, 10, innerHeight - hgt - 10) + 'px'; };
+  btn.onclick = () => { const on = !box.classList.contains('open'); box.classList.toggle('open', on); if (on) { $('#tbFollow').checked = tod.follow; updateTimeUI(); place(); } };
+  $('#tbX').onclick = () => box.classList.remove('open'); addEventListener('resize', () => { if (box.classList.contains('open')) place(); });
+  $('#tbRange').oninput = e => { tod.play = false; setTime(+e.target.value, 0); };
+  $('#tbPlay').onclick = () => { tod.tw && tod.tw.kill(); tod.play = !tod.play; updateTimeUI(); };
+  box.querySelectorAll('.tp button').forEach(b => b.onclick = () => { tod.play = false; const k = b.dataset.h; setTime(k === 'rise' ? tod.rise + .2 : k === 'set' ? tod.set - .45 : +k, 1.6); });
+  $('#tbFollow').onchange = e => { tod.follow = e.target.checked; try { localStorage.setItem(LS_TOD, tod.follow ? 'on' : 'off'); } catch (err) {} }; }
+
 /* ---------- 4-5 建築（OSM 輪廓擠出；屋頂直接貼衛星影像）、樹木（依影像綠色程度撒點） ---------- */
-let buildingMesh = null, treeMesh = null, treeFull = 0, treeLod = 1;
+let buildingMesh = null, treeMesh = null, treeFull = 0, treeLod = 1, tankMesh = null, lampPts = null;
+// 牆面色調：前面的（白、米）最常見，越後面越少（hash 取 1.7 次方 → 偏向前面）
+const WALL_TINTS = [[1, 1, 1], [1, .97, .9], [.95, .96, .98], [1, .94, .84], [.9, .9, .9], [.99, .9, .87], [.88, .95, .93], [.86, .92, .98], [.94, .8, .72]], roofSpots = [];
 function buildBuildings() {
   const pos = [], uv = [], col = [], nor = [], idx = [], aw = [], r = IS_RECT, FH = 3.3 * EXU; let n = 0;
-  const push = (x, y, z, c, nx, ny, nz, wu = 0, wv = 0, wall = 0) => { aw.push(wu, wv, wall); pos.push(x, y, z); uv.push((x - r.x0) / r.w, 1 - (z - r.z0) / r.d); col.push(c, c, c); nor.push(nx, ny, nz); return n++; };
-  const own = SPOTS.filter(s => !s.mainland && s.raw).map(s => s.raw), inPoly = (pts, x, z) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a.y > z) !== (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
+  const push = (x, y, z, c, nx, ny, nz, wu = 0, wv = 0, wall = 0, t = WALL_TINTS[0]) => { aw.push(wu, wv, wall); pos.push(x, y, z); uv.push((x - r.x0) / r.w, 1 - (z - r.z0) / r.d); col.push(c * t[0], c * t[1], c * t[2]); nor.push(nx, ny, nz); return n++; };
+  roofSpots.length = 0;
+  const own = SPOTS.filter(s => !s.mainland && s.raw && !s.gem).map(s => s.raw), inPoly = (pts, x, z) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const a = pts[i], b = pts[j]; if ((a.y > z) !== (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
   GEO.buildings.forEach((b, bi) => { const pts = []; for (let i = 1; i < b.length; i += 2) pts.push(new THREE.Vector2(b[i] / U, b[i + 1] / U)); if (pts.length < 3) return;
     const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length, cz = pts.reduce((a, p) => a + p.y, 0) / pts.length;
     if (own.some(o => (o.x - cx) ** 2 + (o.z - cz) ** 2 < 2.6 || inPoly(pts, o.x, o.z))) return;          // 這一棟就是景點本身（廟、旅宿…）→ 交給雕刻模型
     let lo = 1e9, hi = -1e9; for (const p of pts) { const y = heightAt(p.x, p.y); lo = Math.min(lo, y); hi = Math.max(hi, y); } if (lo < .05) return;
     const floors = b[0] || 1 + Math.floor(hash(bi, 3) * 2.6), top = hi + floors * FH, base = lo - .3, vb = floors - (top - base) / FH;
-    let area = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], c = pts[(i + 1) % pts.length]; area += a.x * c.y - c.x * a.y; } const sgn = area > 0 ? 1 : -1;
+    let area = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], c = pts[(i + 1) % pts.length]; area += a.x * c.y - c.x * a.y; } const sgn = area > 0 ? 1 : -1, tint = WALL_TINTS[Math.floor(hash(bi, 7) ** 1.7 * WALL_TINTS.length)];
+    if (Math.abs(area) > .9 && hash(bi, 11) < .58) { const k = Math.floor(hash(bi, 12) * pts.length), tx = cx + (pts[k].x - cx) * .42, tz = cz + (pts[k].y - cz) * .42; if (inPoly(pts, tx, tz)) roofSpots.push(tx, top, tz, hash(bi, 13)); }
     for (let i = 0; i < pts.length; i++) { const a = pts[i], c = pts[(i + 1) % pts.length], dx = c.x - a.x, dz = c.y - a.y, L = Math.hypot(dx, dz) || 1, nx = dz / L * sgn, nz = -dx / L * sgn;
       const bays = Math.max(1, Math.round(L / .36)), wl = L > .3 ? 1 + hash(bi, i) * .4 : 2;      // 每 3.6 m 一個開間；太窄的牆面不開窗
-      const v0 = push(a.x, base, a.y, .7, nx, 0, nz, 0, vb, wl), v1 = push(c.x, base, c.y, .7, nx, 0, nz, bays, vb, wl), v2 = push(c.x, top, c.y, 1.12, nx, 0, nz, bays, floors, wl), v3 = push(a.x, top, a.y, 1.12, nx, 0, nz, 0, floors, wl);
+      const v0 = push(a.x, base, a.y, .7, nx, 0, nz, 0, vb, wl, tint), v1 = push(c.x, base, c.y, .7, nx, 0, nz, bays, vb, wl, tint), v2 = push(c.x, top, c.y, 1.12, nx, 0, nz, bays, floors, wl, tint), v3 = push(a.x, top, a.y, 1.12, nx, 0, nz, 0, floors, wl, tint);
       sgn > 0 ? idx.push(v0, v2, v1, v0, v3, v2) : idx.push(v0, v1, v2, v0, v2, v3); }
     const s0 = n; for (const p of pts) push(p.x, top, p.y, 1.04, 0, 1, 0);
     for (const f of THREE.ShapeUtils.triangulateShape(pts, [])) { const [a, c, d] = f.map(k => pts[k]), up = (c.x - a.x) * (d.y - a.y) - (c.y - a.y) * (d.x - a.x) < 0; up ? idx.push(s0 + f[0], s0 + f[1], s0 + f[2]) : idx.push(s0 + f[0], s0 + f[2], s0 + f[1]); } });
@@ -262,15 +338,42 @@ function buildBuildings() {
   // 屋頂用衛星影像；牆面改成偏暖的灰白粉刷＋一格一格的窗戶（遠看時窗戶淡掉，避免閃爍）
   mat.onBeforeCompile = sh => {
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aW; varying vec3 vWl;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWl = aW;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWl;').replace('#include <map_fragment>', `#include <map_fragment>
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWl; uniform float uNight;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += xlqGlow;').replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 xlqGlow = vec3(0.0);
       if(vWl.z > .5){ vec3 base = diffuseColor.rgb; float l = dot(base, vec3(.3, .5, .2));
-        diffuseColor.rgb = mix(base, mix(vec3(.80, .77, .72), vec3(.93, .91, .87), smoothstep(.2, .7, l)), .62);
+        vec3 tn = vColor / max(max(vColor.r, max(vColor.g, vColor.b)), .001);                                   // 這一棟的牆面色調（白、米、淺灰、淡黃、淡粉、淡綠、磚紅…）
+        diffuseColor.rgb = mix(base, mix(vec3(.80, .77, .72), vec3(.93, .91, .87), smoothstep(.2, .7, l)) * tn * 1.04, .7);
         if(vWl.z < 1.5){ vec2 c = fract(vWl.xy); float fw = max(fwidth(vWl.x), fwidth(vWl.y));
           float win = smoothstep(.2, .2 + fw, c.x) * (1.0 - smoothstep(.8 - fw, .8, c.x)) * smoothstep(.28, .28 + fw, c.y) * (1.0 - smoothstep(.78 - fw, .78, c.y));
           float lit = step(.82, fract(sin(dot(floor(vWl.xy) + fract(vWl.z) * 57.0, vec2(12.99, 78.23))) * 43758.5));
           diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.13, .19, .27), vec3(.36, .46, .55), lit), win * (1.0 - smoothstep(.22, .5, fw)) * .85);
-          diffuseColor.rgb *= 1.0 - .1 * smoothstep(.93, 1.0, c.y) * (1.0 - smoothstep(.22, .5, fw)); } }`); };
+          diffuseColor.rgb *= 1.0 - .1 * smoothstep(.93, 1.0, c.y) * (1.0 - smoothstep(.22, .5, fw));
+          float on = step(.52, fract(sin(dot(floor(vWl.xy) + fract(vWl.z) * 91.0, vec2(41.3, 17.7))) * 9631.7));                         // 晚上大約一半的窗戶亮著；遠看時糊成一片微光
+          xlqGlow = vec3(1.0, .72, .4) * uNight * mix(win * on * 1.5, .16, smoothstep(.22, .5, fw)); } }`); sh.uniforms.uNight = skyUniforms.uNight; };
   buildingMesh = new THREE.Mesh(g, mat); buildingMesh.castShadow = buildingMesh.receiveShadow = true; scene.add(buildingMesh);
+}
+// 屋頂不鏽鋼水塔（台灣屋頂的招牌）＋主要道路的路燈（天黑才亮）。兩個都是「讓場景像有人住」的細節，數量依 OSM 建築與道路而定
+function buildDetails() {
+  const nT = roofSpots.length / 4, step = MOBILE ? 2 : 1;
+  if (nT) { const body = new THREE.CylinderGeometry(.052, .052, .15, 10), cap = new THREE.ConeGeometry(.054, .028, 10), legs = new THREE.CylinderGeometry(.04, .046, .06, 4, 1, true);
+    body.translate(0, .135, 0); cap.translate(0, .224, 0); legs.translate(0, .03, 0);
+    const parts = [body, cap, legs], pos = [], nor = [], idx = []; let o = 0;
+    for (const g of parts) { const gp = g.attributes.position, gn = g.attributes.normal; for (let i = 0; i < gp.count; i++) { pos.push(gp.getX(i), gp.getY(i), gp.getZ(i)); nor.push(gn.getX(i), gn.getY(i), gn.getZ(i)); } for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + o); o += gp.count; g.dispose(); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+    tankMesh = new THREE.InstancedMesh(g, new THREE.MeshPhongMaterial({ color: 0xc9d2d8, specular: 0xffffff, shininess: 70, side: THREE.DoubleSide }), Math.ceil(nT / step));
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), v = new THREE.Vector3(), V_UP = new THREE.Vector3(0, 1, 0); let k = 0;
+    for (let i = 0; i < nT; i += step) { const h = roofSpots[i * 4 + 3], f = .85 + h * .5; q.setFromAxisAngle(V_UP, h * 6.28); sc.set(f * 1.3, f * EXU * U / 1.5, f * 1.3); v.set(roofSpots[i * 4], roofSpots[i * 4 + 1], roofSpots[i * 4 + 2]); tankMesh.setMatrixAt(k++, m.compose(v, q, sc)); }
+    tankMesh.count = k; tankMesh.castShadow = !MOBILE; tankMesh.frustumCulled = false; scene.add(tankMesh); }
+  const lp = [], gap = 4.5;                                              // 每 45 m 一盞，左右交錯
+  const walk = (l, land) => { let acc = gap * .5, side = 1; for (let i = 0; i + 3 < l.length; i += 2) { const ax = l[i] / U, az = l[i + 1] / U, bx = l[i + 2] / U, bz = l[i + 3] / U, L = Math.hypot(bx - ax, bz - az); if (L < 1e-4) continue;
+      while (acc < L) { const t = acc / L, x = ax + (bx - ax) * t - (bz - az) / L * .42 * side, z = az + (bz - az) * t + (bx - ax) / L * .42 * side, y = heightAt(x, z); if (y > .02) lp.push(x, y + .62, z); side = -side; acc += gap; } acc -= L; } };
+  for (let c = 0; c < 2; c++) for (const l of GEO.roads[c] || []) walk(l, 0);
+  for (const l of GEO.dgRoads[0] || []) walk(l, 1);
+  if (lp.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+    lampPts = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uNight: skyUniforms.uNight, uScale: { value: 300 } },
+      vertexShader: `uniform float uScale; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_PointSize = clamp(uScale / max(-mv.z, .001), 2.0, 26.0); }`,
+      fragmentShader: `uniform float uNight; void main(){ float d = length(gl_PointCoord - .5) * 2.0; float a = max(1.0 - d, 0.0); a = a * a * (1.0 + 2.5 * max(1.0 - d * 3.0, 0.0)); gl_FragColor = vec4(vec3(1.0, .76, .42) * a * uNight * 1.25, a * uNight); }` }));
+    lampPts.frustumCulled = false; lampPts.renderOrder = 3; lampPts.visible = false; scene.add(lampPts); }
 }
 const TREE_MAX = MOBILE ? 5000 : 14000;      // 每棵 80 個三角形 → 桌面約 110 萬面，內顯也跑得動
 function buildTrees() {
@@ -429,7 +532,7 @@ function ribbon(parts) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aSide', new THREE.BufferAttribute(side, 3)); g.setAttribute('aAlong', new THREE.BufferAttribute(along, 1)); g.setAttribute('aKind', new THREE.BufferAttribute(kd, 1)); g.setIndex(idx); return g;
 }
 function addRoute(d, di) { for (let i = 0; i < d.stops.length - 1; i++) { const seg = segment(d.stops[i].s, d.stops[i + 1].s); if (!seg) continue; const g = ribbon(seg.parts); if (!g) continue;
-  const m = new THREE.Mesh(g, routeMats[di]); m.frustumCulled = false; m.renderOrder = 3 + di * .01; routeGroup.add(m); } }
+  const m = new THREE.Mesh(g, routeMats[di % routeMats.length]); m.frustumCulled = false; m.renderOrder = 3 + di * .01; routeGroup.add(m); } }
 /** 單日檢視時，有一台機車沿著當天的路線一站一站騎；搭船的那一段換成交通船 */
 let rider = null; const riderObj = { bike: null, boat: null };
 function buildRider() { rider = null; if (riderObj.bike) riderObj.bike.visible = riderObj.boat.visible = false; if (isOverview()) return;
@@ -508,10 +611,12 @@ function rebuildMarkers() {
   const info = new Map(), add = (di, d) => d.stops.forEach((st, i) => { if (!info.has(st.s)) info.set(st.s, []); info.get(st.s).push({ di, n: i + 1 }); });
   if (isOverview()) state.days.forEach((d, i) => add(i, d)); else add(state.active, day());
   const used = usedAnywhere();
-  for (const s of SPOTS) { const it = info.get(s.id), el = document.createElement('div'); let prio;
-    if (it) { const badges = isOverview() ? [...new Set(it.map(x => x.di))].map(k => `<span class="n" style="background:${DAY_COLORS[k]}">${esc(state.days[k].md)}</span>`).join('') : `<span class="n" style="background:${DAY_COLORS[it[0].di]}">${it.map(x => x.n).join('·')}</span>`;
+  for (const s of SPOTS) { s.hid = !!s.gem && !state.gems && !used.has(s.id); if (s.hid) continue; const it = info.get(s.id), el = document.createElement('div'); let prio;
+    if (it) { const badges = isOverview() ? [...new Set(it.map(x => x.di))].map(k => `<span class="n" style="background:${dayColor(k)}">${esc(state.days[k].md)}</span>`).join('') : `<span class="n" style="background:${dayColor(it[0].di)}">${it.map(x => x.n).join('·')}</span>`;
       el.className = 'mk'; el.innerHTML = `<div class="b">${badges}<span class="t">${esc(s.name.replace(/（.*?）/g, ''))}</span></div><i class="stem"></i>`; prio = 100 - it[0].n - it[0].di * .1; }
+    else if (s.gem) { el.className = 'mk dot gem'; el.innerHTML = `<div class="b"><span class="n">★</span><span class="t">${esc(s.name.replace(/（.*?）/g, ''))}</span></div><i class="stem"></i>`; prio = 60; }
     else { el.className = 'mk dot' + (!used.has(s.id) ? ' cand' : ''); el.innerHTML = `<div class="b"><span class="n"></span><span class="t">${esc(s.name.replace(/（.*?）/g, ''))}</span></div><i class="stem"></i>`; prio = used.has(s.id) ? 20 : 10; }
+    if (isVisited(s.id)) el.classList.add('vis');
     el.addEventListener('click', e => { e.stopPropagation(); selectSpot(s.id, true); }); el.addEventListener('mouseenter', () => setHover(s.id)); el.addEventListener('mouseleave', () => setHover(null));
     const lab = new CSS2DObject(el); lab.center.set(.5, 1); lab.position.copy(s.pos); markerGroup.add(lab); markers.push({ s, el, lab, prio, w: 0, h: 0 }); }
   declutter.dirty = true;
@@ -563,33 +668,57 @@ const flyToDay = opt => flyToPoints(dayPoints(), opt);
  * 10. UI：左側日期 rail、行程面板
  * ===================================================================== */
 function renderRail() {
-  $('#rail').innerHTML = `<button class="ri map${isOverview() ? ' active' : ''}" data-i="-1" aria-label="地圖總覽"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg><b style="font-size:13px">地圖</b><small>總覽</small></button><div class="rsep"></div>`
-    + state.days.map((d, i) => `<button class="ri${i === state.active ? ' active' : ''}" data-i="${i}" aria-label="${esc(d.md)}"><i style="background:${DAY_COLORS[i]}"></i><b>${esc(d.md)}</b><small>${esc(d.wd)}</small></button>`).join('');
-  $('#rail').querySelectorAll('.ri').forEach(b => b.onclick = () => setDay(+b.dataset.i));
+  $('#rail').innerHTML = `<button class="ri map${isOverview() && !state.gems ? ' active' : ''}" data-i="-1" aria-label="地圖總覽"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg><b style="font-size:13px">地圖</b><small>總覽</small></button><div class="rsep"></div>`
+    + state.days.map((d, i) => `<button class="ri${i === state.active ? ' active' : ''}" data-i="${i}" aria-label="${esc(d.md)}"><i style="background:${dayColor(i)}"></i><b>${esc(d.md)}</b><small>${esc(d.wd)}</small></button>`).join('')
+    + `<div class="rsep"></div><button class="ri x${state.gems ? ' active' : ''}" data-x="gems" aria-label="私房景點"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8Z"/></svg><b style="font-size:13px">私房</b><small>景點</small></button>
+      <button class="ri x" data-x="photo" aria-label="拍照指南"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 8h3.2l1.5-2.2h6.6L16.8 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.2" r="3.4"/></svg><b style="font-size:13px">拍照</b><small>指南</small></button>`;
+  $('#rail').querySelectorAll('.ri[data-i]').forEach(b => b.onclick = () => setDay(+b.dataset.i));
+  $('#rail').querySelector('[data-x=gems]').onclick = () => setGems(); $('#rail').querySelector('[data-x=photo]').onclick = () => openPhotoGuide();
 }
 function renderStats() {
+  if (state.gems) { const g = SPOTS.filter(x => x.gem), used = usedAnywhere(); $('#stats').innerHTML = `<span>小琉球<br><b>${g.filter(x => !x.mainland).length} 處</b></span><span>東港<br><b>${g.filter(x => x.mainland).length} 處</b></span><span>已排進行程<br><b>${g.filter(x => used.has(x.id)).length} 處</b></span>`; return; }
   if (isOverview()) { let km = 0, mkm = 0, f = 0, n = 0; state.days.forEach(d => { const s = dayStats(d); km += s.km; mkm += s.mkm; f += s.f; n += d.stops.length; });
-    $('#stats').innerHTML = `<span>島上騎乘<br><b>${km.toFixed(1)} km</b></span><span>東港移動<br><b>${mkm.toFixed(1)} km</b></span><span>總站數<br><b>${n}</b></span><span>交通船<br><b>${f} 趟</b></span>`; return; }
+    $('#stats').innerHTML = `<span>島上騎乘<br><b>${km.toFixed(1)} km</b></span><span>東港移動<br><b>${mkm.toFixed(1)} km</b></span><span>總站數<br><b>${n}</b></span><span>交通船<br><b>${f} 趟</b></span>` + (() => { const all = usedAnywhere(), v = [...all].filter(isVisited).length; return v ? `<span>已到訪<br><b>${v} / ${all.size}</b></span>` : ''; })(); return; }
   const s = dayStats(day()), min = Math.round(s.km / CONFIG.SCOOTER_KMH * 60);
   $('#stats').innerHTML = (s.km > 0 ? `<span>島上騎乘<br><b>${s.km.toFixed(1)} km</b></span><span>約<br><b>${min} 分鐘</b></span>` : '') + (s.mkm > 0 ? `<span>東港移動<br><b>${s.mkm.toFixed(1)} km</b></span>` : '') + (s.f ? `<span>交通船<br><b>${s.f} 趟</b></span>` : '');
 }
 let drag = null;
+// 「附近的景點」哪一天會到：依目前的行程算（使用者可能改過順序）
+const nearText = s => { const q = s.near && spotById[s.near]; if (!q) return ''; const ds = state.days.filter(d => d.stops.some(st => st.s === q.id)).map(d => d.md); return `在「${q.name.replace(/（.*?）/g, '')}」附近${ds.length ? `・${ds.join('、')} 會到那裡` : ''}`; };
+function renderGems() { const used = usedAnywhere(), all = SPOTS.filter(x => x.gem);
+  $('#optRow').style.display = 'none'; $('#dayTitle').classList.remove('edit'); $('#dayTitle').textContent = `私房・彩蛋景點｜${all.length} 處`; $('#dayDate').textContent = `${GEMS_INFO.checked} 查證・每一處都附來源`; $('#stopList').innerHTML = '';
+  const card = g => { const ds = state.days.map((d, i) => d.stops.some(st => st.s === g.id) ? i : -1).filter(i => i >= 0);
+    return `<button class="dcard gem" data-id="${g.id}"><i></i><span><b>${esc(g.name)}</b>${ds.map(i => `<em style="background:${dayColor(i)}">${esc(state.days[i].md)}</em>`).join('')}<br><span class="t">${esc(g.tags.join('・'))}・${esc(g.stay.replace(/（.*?）/g, ''))}</span>${nearText(g) ? `<br><span class="k">${esc(nearText(g))}</span>` : ''}<br><span class="cf">可信度：${esc(g.conf)}</span></span></button>`; };
+  $('#dayCards').innerHTML = `<div class="sec">小琉球</div>${all.filter(g => !g.mainland).map(card).join('')}<div class="sec">東港</div>${all.filter(g => g.mainland).map(card).join('')}
+    <div class="sec">查過但沒有放進來的</div><ul class="gskip">${GEMS_INFO.skipped.map(x => `<li><b>${esc(x.t)}</b>：${esc(x.why)}</li>`).join('')}</ul>`;
+  $('#dayCards').querySelectorAll('.dcard').forEach(b => { b.onclick = () => selectSpot(b.dataset.id, true); b.onmouseenter = () => setHover(b.dataset.id); b.onmouseleave = () => setHover(null); });
+  $('#tip').textContent = GEMS_INFO.note; $('#legend').innerHTML = `<i class="gst">★</i>私房景點（還沒排進行程）<br>` + state.days.map((d, i) => `<i style="background:${dayColor(i)}"></i>${esc(d.md)} ${esc(d.title.split('→')[0])}`).join('<br>'); $('#pool').innerHTML = '';
+}
+function setGems() { state.gems = true; state.active = -1; state.cursor = 0; sunFollow(null, -1); document.body.classList.add('ov', 'gems'); renderRail(); refresh(); closeModal(); togglePanel(false);
+  flyToPoints(SPOTS.filter(x => x.gem && !x.mainland).map(x => x.pos), { theta: -.5, phi: .8 }); }
+function addToDay(id, di) { const d = state.days[di], nm = spotById[id].name.replace(/（.*?）/g, ''); if (d.stops.some(st => st.s === id)) { toast(`${d.md} 已經有「${nm}」了`); return; }
+  d.stops.push({ s: id, t: '（自訂時間）', n: '新加入的景點' }); refresh(); if (modalSpot === id) openModal(id); toast(`已把「${nm}」加到 ${d.md} 的最後一站；點左側 ${d.md} 可以調整順序`); }
 function renderPanel() {
-  const ov = isOverview(); $('#optRow').style.display = ov ? 'none' : 'flex';
-  if (ov) { $('#dayTitle').textContent = '地圖總覽｜6 天行程'; $('#dayDate').textContent = '1/29（五）– 2/3（三）・每天一個顏色';
-    $('#stopList').innerHTML = ''; $('#dayCards').innerHTML = state.days.map((d, i) => { const s = dayStats(d); return `<button class="dcard" data-i="${i}"><i style="background:${DAY_COLORS[i]}"></i><span><b>${esc(d.md)}（${esc(d.wd.slice(1))}）</b><span class="t">${esc(d.title)}</span><br><span class="k">${d.stops.length} 站${s.km > 0 ? `・島上 ${s.km.toFixed(1)} km` : ''}${s.mkm > 0 ? `・東港 ${s.mkm.toFixed(1)} km` : ''}${s.f ? '・搭船' : ''}</span></span></button>`; }).join('');
+  if (state.gems) return renderGems();
+  const ov = isOverview(); $('#optRow').style.display = ov ? 'none' : 'flex'; $('#optReset').style.display = trip.builtin ? '' : 'none'; $('#dayTitle').classList.toggle('edit', !ov && !trip.builtin);
+  if (ov) { $('#dayTitle').textContent = `地圖總覽｜${state.days.length} 天行程`; $('#dayDate').textContent = `${tripDates(trip, state.days).short}・每天一個顏色`;
+    $('#stopList').innerHTML = ''; $('#dayCards').innerHTML = state.days.map((d, i) => { const s = dayStats(d); return `<button class="dcard" data-i="${i}"><i style="background:${dayColor(i)}"></i><span><b>${esc(d.md)}（${esc(d.wd.slice(1))}）</b><span class="t">${esc(d.title)}</span><br><span class="k">${d.stops.length} 站${s.km > 0 ? `・島上 ${s.km.toFixed(1)} km` : ''}${s.mkm > 0 ? `・東港 ${s.mkm.toFixed(1)} km` : ''}${s.f ? '・搭船' : ''}</span></span></button>`; }).join('');
     $('#dayCards').querySelectorAll('.dcard').forEach(b => b.onclick = () => setDay(+b.dataset.i));
     $('#tip').textContent = '點左側日期或上面的卡片，進入當天行程。路線走的是 OpenStreetMap 的真實道路；地標模型是放大的示意造型，靠近會縮回接近真實大小。標註「估計」的座標請以 Google 地圖確認。';
-    $('#legend').innerHTML = state.days.map((d, i) => `<i style="background:${DAY_COLORS[i]}"></i>${esc(d.md)} ${esc(d.title.split('→')[0])}`).join('<br>');
+    $('#legend').innerHTML = state.days.map((d, i) => `<i style="background:${dayColor(i)}"></i>${esc(d.md)} ${esc(d.title.split('→')[0])}`).join('<br>');
   } else {
     const d = day(), n = d.stops.length; $('#dayCards').innerHTML = '';
     $('#dayTitle').textContent = `${d.md}｜${d.title}`; $('#dayDate').textContent = `${d.wd}・${n} 站`;
     const ul = $('#stopList');
-    ul.innerHTML = d.stops.map((st, i) => { const s = spotById[st.s]; return `<li class="stop${i === state.cursor ? ' cursor' : ''}" data-i="${i}"><span class="handle" aria-label="拖曳排序">⋮⋮</span><span class="badge" style="background:${DAY_COLORS[state.active]}">${i + 1}</span>
-      <div class="info"><div class="time">${esc(st.t)}</div><div class="name">${esc(s.name)}</div><div class="note">${esc(st.n)}</div></div>
-      <div class="ctrl"><button data-a="up" ${i === 0 ? 'disabled' : ''} aria-label="上移">▲</button><button data-a="down" ${i === n - 1 ? 'disabled' : ''} aria-label="下移">▼</button></div></li>`; }).join('');
-    ul.querySelectorAll('.stop').forEach(li => { const i = +li.dataset.i;
-      li.querySelector('.info').onclick = () => { state.cursor = i; renderPanel(); selectSpot(d.stops[i].s, true); };
+    ul.innerHTML = d.stops.map((st, i) => { const s = spotById[st.s]; return `<li class="stop${i === state.cursor ? ' cursor' : ''}" data-i="${i}"><span class="handle" aria-label="拖曳排序">⋮⋮</span><span class="badge${isVisited(st.s) ? ' vis' : ''}" style="background:${dayColor(state.active)}">${i + 1}</span>
+      <div class="info"><div class="time">${esc(st.t)}</div><div class="name">${esc(s.name)}${album.bySpot.has(st.s) ? `<span class="pn" title="我們拍的照片">${album.bySpot.get(st.s).length} 張</span>` : ''}</div><div class="note">${esc(st.n)}</div>
+        <div class="sa"><button data-a="edit">改時間／備註</button><button data-a="del">移除這一站</button></div></div>
+      <div class="ctrl"><button data-a="up" ${i === 0 ? 'disabled' : ''} aria-label="上移">▲</button><button data-a="down" ${i === n - 1 ? 'disabled' : ''} aria-label="下移">▼</button></div></li>`; }).join('') || '<li class="empty">這一天還沒有行程。<br>點下面的候選景點或地圖上的圖釘，再按「加入今天」。</li>';
+    ul.querySelectorAll('.stop').forEach(li => { const i = +li.dataset.i, st = d.stops[i];
+      li.querySelector('.info').onclick = e => { if (e.target.closest('.sa, .ed')) return; state.cursor = i; renderPanel(); selectSpot(st.s, true); };
+      li.querySelector('[data-a=del]').onclick = () => { d.stops.splice(i, 1); state.cursor = clamp(state.cursor, 0, Math.max(d.stops.length - 1, 0)); refresh(); toast(`已從 ${d.md} 移除「${spotById[st.s].name}」${trip.builtin ? '（按「還原」可回到原本的行程）' : ''}`); };
+      li.querySelector('[data-a=edit]').onclick = () => { const info = li.querySelector('.info'); info.innerHTML = `<div class="ed"><input class="et" value="${esc(st.t)}" placeholder="時間，例如 14:30～15:00" aria-label="時間"><input class="en" value="${esc(st.n)}" placeholder="備註" aria-label="備註"><button class="ok">完成</button></div>`;
+        const done = () => { st.t = info.querySelector('.et').value.trim(); st.n = info.querySelector('.en').value.trim(); refresh(); }; info.querySelector('.ok').onclick = done; info.querySelectorAll('input').forEach(x => x.onkeydown = ev => { if (ev.key === 'Enter') done(); ev.stopPropagation(); }); info.querySelector('.et').focus(); };
       li.querySelector('[data-a=up]').onclick = () => moveStop(i, i - 1); li.querySelector('[data-a=down]').onclick = () => moveStop(i, i + 1);
       const h = li.querySelector('.handle');
       h.addEventListener('pointerdown', e => { e.preventDefault(); h.setPointerCapture(e.pointerId); drag = { from: i, to: i }; li.classList.add('dragging'); });
@@ -600,21 +729,21 @@ function renderPanel() {
       const end = () => { if (!drag) return; const { from, to } = drag; drag = null; if (from !== to) moveStop(from, to); else renderPanel(); };
       h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end); });
     $('#tip').textContent = '拖曳 ⋮⋮ 或用 ▲▼ 調整順序，路線會立刻沿真實道路重算。排序後時間不會自動改，記得自己調整。';
-    $('#legend').innerHTML = `<i style="background:${DAY_COLORS[state.active]}"></i>${esc(d.md)} 路線（箭頭＝前進方向）<br><i class="dash" style="color:${DAY_COLORS[state.active]}"></i>交通船航線<br><i class="dotl"></i>還沒排的候選景點`;
+    $('#legend').innerHTML = `<i style="background:${dayColor(state.active)}"></i>${esc(d.md)} 路線（箭頭＝前進方向）<br><i class="dash" style="color:${dayColor(state.active)}"></i>交通船航線<br><i class="dotl"></i>還沒排的候選景點`;
   }
-  const used = usedAnywhere(), pool = SPOTS.filter(s => !s.mainland && !used.has(s.id));
+  const used = usedAnywhere(), pool = SPOTS.filter(s => !used.has(s.id) && !s.gem && (!s.mainland || !trip.builtin));
   $('#pool').innerHTML = pool.length ? pool.map(s => { const par = s.partOf && SPOTS.find(q => q.id === s.partOf), on = par && state.days.some(d => d.stops.some(st => st.s === par.id));          // 其實在已排景點的範圍內 → 標出來，免得以為沒去到
     return `<button class="chip${on ? ' part' : ''}" data-id="${s.id}">${esc(s.name)}${on ? `<small>在${esc(par.name.replace(/（.*?）/g, ''))}內</small>` : ''}</button>`; }).join('') : '<span class="tip">都排進去了</span>';
   $('#pool').querySelectorAll('.chip').forEach(b => b.onclick = () => selectSpot(b.dataset.id, true));
 }
 function refresh() { save(); renderPanel(); rebuildMarkers(); rebuildRoute(); }
 function moveStop(from, to) { const a = day().stops; if (to < 0 || to >= a.length) return; const [it] = a.splice(from, 1); a.splice(to, 0, it); state.cursor = to; refresh(); }
-function setDay(i) { state.active = i; state.cursor = 0; document.body.classList.toggle('ov', i < 0); renderRail(); refresh(); flyToDay(i < 0 ? { theta: -.5, phi: .9 } : {}); closeModal(); }
+function setDay(i) { state.gems = false; document.body.classList.remove('gems'); state.active = i; state.cursor = 0; sunFollow(i < 0 ? null : state.days[i].stops[0], i); document.body.classList.toggle('ov', i < 0); renderRail(); refresh(); flyToDay(i < 0 ? { theta: -.5, phi: .9 } : {}); closeModal(); }
 function setNext(id) {
   if (isOverview()) { toast('先從左側選一天，再把景點加進那一天'); return; }
   const a = day().stops, c = clamp(state.cursor, 0, a.length - 1); let j = a.findIndex((st, k) => st.s === id && k > c); if (j < 0) j = a.findIndex(st => st.s === id);
   if (j >= 0 && j !== c) { const [it] = a.splice(j, 1); const at = j < c ? c : c + 1; a.splice(at, 0, it); state.cursor = at; }
-  else if (j < 0) { a.splice(c + 1, 0, { s: id, t: '（自訂時間）', n: '新加入的景點' }); state.cursor = c + 1; }
+  else if (j < 0) { a.splice(c + 1, 0, { s: id, t: '（自訂時間）', n: '新加入的景點' }); state.cursor = Math.min(c + 1, a.length - 1); }
   refresh(); toast(`已把「${spotById[id].name}」排在第 ${state.cursor + 1} 站`); }
 const bearing = id => { const p = spotById[id].pos; return Math.atan2(p.x, -p.z); };
 function optimize(mode) {
@@ -633,12 +762,13 @@ function optimize(mode) {
  * 11. 景點詳情視窗、照片輪播（本機靜態照片，可左右滑）、燈箱
  * ===================================================================== */
 const SRC_NAME = { dbnsa: '大鵬灣國家風景區官網', wikidata: 'Wikidata', osm: 'OpenStreetMap', est: '估計' };
-function photoList(s) { const list = (PHOTOS[s.id] || []).map((p, i) => ({ ...p, i, credit: [p.author, p.license].filter(Boolean).join('・') }));
+function photoList(s) { const own = (album.bySpot.get(s.id) || []).map(p => ({ src: p.src, remote: p.remote, caption: p.cap || (p.demo ? '' : '我們拍的'), credit: p.demo ? `示範照片・${p.credit || ''}` : `我們拍的・${fmtT(p.t)}`, page: p.page || '', own: true, mem: p }));   // 自己拍的排最前面
+  const list = [...own, ...(PHOTOS[s.id] || []).map(p => ({ ...p, credit: [p.author, p.license].filter(Boolean).join('・') }))].map((p, i) => ({ ...p, i }));
   if (!list.length) list.push({ src: placeholder(s, 0), caption: '還沒有授權照片', credit: '', page: '', i: 0 }); return list; }
 function wireImg(img, s, p) { let tried = false; img.onerror = () => { if (!tried && p.remote) { tried = true; img.src = p.remote; } else { img.onerror = null; img.src = placeholder(s, p.i, '照片載入失敗'); } }; }
-function selectSpot(id, open) { const s = spotById[id]; if (!isOverview()) { const k = day().stops.findIndex(st => st.s === id); if (k >= 0) { state.cursor = k; renderPanel(); } }
+function selectSpot(id, open) { const s = spotById[id]; if (!isOverview()) { const k = day().stops.findIndex(st => st.s === id); if (k >= 0) { state.cursor = k; renderPanel(); sunFollow(day().stops[k], state.active, true); } }
   setHover(id); flyTo(s.pos, s.mainland ? 110 : 95, { phi: clamp(cam.phi, .75, 1.05) }); if (open) openModal(id); }
-function openModal(id) { $('#card').className = 'card';
+function openModal(id) { $('#card').className = 'card'; delete $('#card').dataset.sheet; modalSpot = id;
   const s = spotById[id], ph = photoList(s), inDay = !isOverview() && day().stops.some(st => st.s === id), days = state.days.map((d, i) => d.stops.some(st => st.s === id) ? i : -1).filter(i => i >= 0);
   const gq = encodeURIComponent((s.mainland ? '東港 ' : '小琉球 ') + s.name.replace(/（.*?）/g, ''));
   // 別名／包含的小景點／所屬景點：免得在別處看到另一個名字，以為是還沒去的點
@@ -647,18 +777,23 @@ function openModal(id) { $('#card').className = 'card';
   const aka = (s.alias || inclAll.length || parent) ? `<dl class="aka">${s.alias ? `<div><dt>又稱</dt><dd>${s.alias.map(esc).join('、')}</dd></div>` : ''}${inclAll.length ? `<div><dt>範圍內還有</dt><dd>${inclAll.map(esc).join('、')}<small>（來這裡就一起看到了）</small></dd></div>` : ''}${parent ? `<div><dt>位置</dt><dd>在「${esc(shortName(parent))}」的範圍內，是同一段海岸</dd></div>` : ''}</dl>` : '';
   const tsp = TURTLE_SPOTS.find(t => t.spot === id);
   $('#card').innerHTML = `<div class="car"><button class="close" id="mClose" aria-label="關閉">×</button>
-    <div class="slides" id="slides">${ph.map(p => `<div class="slide"><img ${p.i ? 'loading="lazy"' : ''} alt="${esc(p.caption)}" src="${esc(p.src)}" data-i="${p.i}"><div class="cap">${esc(p.caption)}${p.credit ? `<small>${esc(p.credit)}</small>` : ''}</div></div>`).join('')}</div>
+    <div class="slides" id="slides">${ph.map(p => `<div class="slide${p.own ? ' own' : ''}">${p.own ? `<span class="mine">${p.mem.demo ? '示範照片' : '我們拍的'}</span>` : ''}<img ${p.i ? 'loading="lazy"' : ''} alt="${esc(p.caption)}" src="${esc(p.src)}" data-i="${p.i}"><div class="cap">${esc(p.caption)}${p.credit ? `<small>${esc(p.credit)}</small>` : ''}</div></div>`).join('')}</div>
     ${ph.length > 1 ? `<button class="navb p" id="pv" aria-label="上一張">‹</button><button class="navb nx" id="nx" aria-label="下一張">›</button><div class="count" id="count">1 / ${ph.length}</div>` : ''}</div>
-    ${ph.length > 1 ? `<div class="thumbs" id="thumbs">${ph.map(p => `<button class="${p.i ? '' : 'on'}" data-i="${p.i}" aria-label="第 ${p.i + 1} 張"><img loading="lazy" alt="" src="${esc(p.src)}"></button>`).join('')}</div>` : ''}
+    ${ph.length > 1 ? `<div class="thumbs" id="thumbs">${ph.map(p => `<button class="${p.i ? '' : 'on'}${p.own ? ' own' : ''}" data-i="${p.i}" aria-label="第 ${p.i + 1} 張"><img loading="lazy" alt="" src="${esc(p.src)}"></button>`).join('')}</div>` : ''}
     <div class="cb"><h2>${esc(s.name)}</h2>${aka}
-    <div class="tags">${days.map(i => `<span style="background:${DAY_COLORS[i]};color:#fff">${esc(state.days[i].md)}</span>`).join('')}${s.mainland ? '<span class="c">東港・本島</span>' : ''}${!days.length ? (parentDays.length ? `<span class="c">在「${esc(shortName(parent))}」範圍內，${parentDays.map(i => esc(state.days[i].md)).join('、')} 會到</span>` : '<span class="c">還沒排進行程</span>') : ''}${(s.tags || []).map(t => `<span>${esc(t)}</span>`).join('')}</div>
-    <p class="intro">${esc(s.intro)}</p>
-    <div class="grid"><div><b>建議停留</b>${esc(s.stay)}</div><div><b>最佳時段</b>${esc(s.best)}</div><div class="w"><b>潮汐／注意事項</b>${esc(s.tide)}</div><div class="w"><b>交通貼士</b>${esc(s.transport)}</div></div>
+    <div class="tags">${days.map(i => `<span style="background:${dayColor(i)};color:#fff">${esc(state.days[i].md)}</span>`).join('')}${isVisited(id) ? '<span class="v">✓ 去過了</span>' : ''}${s.gem ? '<span class="g">★ 私房</span>' : ''}${s.mainland ? '<span class="c">東港・本島</span>' : ''}${!days.length ? (parentDays.length ? `<span class="c">在「${esc(shortName(parent))}」範圍內，${parentDays.map(i => esc(state.days[i].md)).join('、')} 會到</span>` : '<span class="c">還沒排進行程</span>') : ''}${(s.tags || []).map(t => `<span>${esc(t)}</span>`).join('')}</div>
+    <p class="intro">${esc(s.intro)}</p>${s.gem && nearText(s) ? `<p class="gnear">${esc(nearText(s))}</p>` : ''}
+    <div class="grid"><div><b>建議停留</b>${esc(s.stay)}</div><div><b>最佳時段</b>${esc(s.best)}</div><div class="w"><b>${s.gem ? '注意事項' : '潮汐／注意事項'}</b>${esc(s.tide)}</div><div class="w"><b>${s.gem ? '位置' : '交通貼士'}</b>${esc(s.transport)}</div>${s.gem ? `<div class="w"><b>可信度（${esc(GEMS_INFO.checked)} 查證）</b>${esc(s.conf)}</div>` : ''}</div>
+    ${s.refs ? `<div class="grefs"><b>來源</b>${s.refs.map(r => `<a href="${esc(r.u)}" target="_blank" rel="noopener">${esc(r.t)} ↗</a>`).join('')}</div>` : ''}
+    ${isOverview() ? `<div class="addto"><b>加進哪一天</b>${state.days.map((d, i) => `<button data-d="${i}" class="${days.includes(i) ? 'on' : ''}" style="--c:${dayColor(i)}">${esc(d.md)}${days.includes(i) ? ' ✓' : ''}</button>`).join('')}</div>` : ''}
     ${tsp ? `<div class="tsp"><span class="lvc lv${TLV[tsp.level] || 0}">${TURTLE_SVG}海龜遇見機率：${esc(tsp.level || '資料不足')}</span><span>${esc(tsp.how || '')}</span></div>` : ''}
-    <div class="acts">${tsp || ['snorkel', 'subboat'].includes(id) ? '<button id="mTurtle">海龜與浮潛指南</button>' : ''}<button class="pri" id="mNext">${isOverview() ? '先選一天再加入' : (inDay ? '設為下一站' : '加入今天（下一站）')}</button><button id="mFocus">在 3D 地圖上聚焦</button>
+    <div class="acts mine"><button id="mAdd">＋ 加入我們的照片</button><button id="mVisit">${album.visited[id] ? '✓ 已打卡（點一下取消）' : '我到了，打卡'}</button>${album.bySpot.has(id) ? '<button id="mPlay">▶ 在 3D 裡看回憶</button>' : ''}</div>
+    <div class="acts">${tsp || ['snorkel', 'subboat'].includes(id) ? '<button id="mTurtle">海龜與浮潛指南</button>' : ''}${isOverview() ? '' : `<button class="pri" id="mNext">${inDay ? '設為下一站' : '加入今天（下一站）'}</button>`}<button id="mFocus">在 3D 地圖上聚焦</button>
       <a href="https://www.google.com/maps/search/?api=1&query=${gq}" target="_blank" rel="noopener">Google 地圖</a><a href="https://www.google.com/search?tbm=isch&q=${gq}" target="_blank" rel="noopener">更多照片</a></div>
     <div class="coord">座標（${s.approx ? '估計' : esc(SRC_NAME[s.src] || '')}）${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${ph.some(p => p.page) ? '・照片來自 Wikimedia Commons，點開大圖可看作者與授權' : ''}</div></div>`;
-  $('#modal').classList.add('open'); $('#mClose').onclick = closeModal; $('#mNext').onclick = () => { setNext(id); if (!isOverview()) closeModal(); };
+  $('#modal').classList.add('open'); $('#mClose').onclick = closeModal; $('#mAdd').onclick = () => pickFiles(id); $('#mVisit').onclick = () => toggleVisit(id); if ($('#mPlay')) $('#mPlay').onclick = () => startMemories(id);
+  if ($('#mNext')) $('#mNext').onclick = () => { setNext(id); closeModal(); };
+  $('#card').querySelectorAll('.addto button').forEach(b => b.onclick = () => addToDay(id, +b.dataset.d));
   $('#mFocus').onclick = () => { closeModal(); flyTo(s.pos, 42, { phi: 1.08 }); }; if ($('#mTurtle')) $('#mTurtle').onclick = () => openTurtleGuide(tsp?.id);
   const sl = $('#slides'); sl.scrollLeft = 0;
   sl.querySelectorAll('img').forEach(img => { wireImg(img, s, ph[+img.dataset.i]); img.onclick = () => openLightbox(s, ph, +img.dataset.i); });
@@ -666,12 +801,12 @@ function openModal(id) { $('#card').className = 'card';
     $('#pv').onclick = () => go(cur() - 1); $('#nx').onclick = () => go(cur() + 1); const th = $('#thumbs'); th.querySelectorAll('button').forEach(b => { b.onclick = () => go(+b.dataset.i); wireImg(b.firstChild, s, ph[+b.dataset.i]); });
     sl.onscroll = () => { const i = cur(); $('#count').textContent = `${i + 1} / ${ph.length}`; th.querySelectorAll('button').forEach((b, k) => { b.classList.toggle('on', k === i); if (k === i) b.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }); }; }
 }
-function closeModal() { $('#modal').classList.remove('open'); }
+function closeModal() { $('#modal').classList.remove('open'); modalSpot = null; }
 /* 海龜與浮潛指南：出沒點＋遇見機率、評價好的浮潛業者、報名時間、規定、資料來源（內容都在 data.js，附來源與查詢日期） */
 function openTurtleGuide(focus) { const card = $('#card'), lvc = l => `<span class="lvc lv${TLV[l] || 0}">${esc(l || '資料不足')}</span>`, link = u => `<a href="${esc(u)}" target="_blank" rel="noopener">`;
   const srcRef = (arr, list) => (arr || []).map(i => list[i] ? `${link(list[i].u)}[${i + 1}]</a>` : '').join('');
   const pts = arr => `<ul class="pts">${arr.map(x => `<li>${esc(x.t ?? x)} ${srcRef(x.src, TURTLE_INFO.sources)}</li>`).join('')}</ul>`;
-  if (state.cine) stopCine(); closeGoogleStreet(); card.className = 'card guide';
+  if (state.cine) stopCine(); closeGoogleStreet(); card.className = 'card guide'; card.dataset.sheet = 'turtle'; modalSpot = null;
   card.innerHTML = `<div class="gh"><h2>${TURTLE_SVG}海龜與浮潛</h2><button class="close" id="mClose" aria-label="關閉">×</button></div><div class="cb">
     <p class="intro">${esc(TURTLE_INFO.intro)}</p>
     <h3>海龜出沒點與遇見機率</h3><p class="tip">${esc(TURTLE_INFO.levelNote)}</p>
@@ -694,7 +829,8 @@ const lb = { s: null, list: [], i: 0 };
 function openLightbox(s, list, i) { Object.assign(lb, { s, list, i }); showLightbox(); $('#lb').classList.add('open'); }
 function showLightbox() { const p = lb.list[lb.i], img = $('#lbImg'); wireImg(img, lb.s, p); img.src = p.src;
   $('#lbTxt').innerHTML = `${esc(p.caption)}<small>${lb.list.length > 1 ? `${lb.i + 1} / ${lb.list.length}・` : ''}${esc(p.credit || '')}${p.page ? ` ・ <a href="${esc(p.page)}" target="_blank" rel="noopener">來源與授權</a>` : ''}</small>`;
-  $('#lbPrev').style.display = $('#lbNext').style.display = lb.list.length > 1 ? '' : 'none'; }
+  $('#lbPrev').style.display = $('#lbNext').style.display = lb.list.length > 1 ? '' : 'none';
+  if (p.own && p.mem && !p.mem.demo && !p.mem.baked) { const box = document.createElement('div'); box.className = 'lba'; box.innerHTML = '<button data-a="cap">改說明</button><button data-a="time">改日期</button><button data-a="del">刪除</button>'; $('#lbTxt').appendChild(box); box.onclick = e => { e.stopPropagation(); editPhoto(p.mem, e.target.dataset.a); }; } }
 const lbStep = d => { if (lb.list.length > 1) { lb.i = (lb.i + d + lb.list.length) % lb.list.length; showLightbox(); } };
 $('#lbPrev').onclick = e => { e.stopPropagation(); lbStep(-1); }; $('#lbNext').onclick = e => { e.stopPropagation(); lbStep(1); };
 { let sx = null; const el = $('#lb'); el.addEventListener('pointerdown', e => { sx = e.clientX; }); el.addEventListener('pointerup', e => { if (sx != null && Math.abs(e.clientX - sx) > 45) lbStep(e.clientX < sx ? 1 : -1); sx = null; }); }
@@ -704,15 +840,52 @@ addEventListener('keydown', e => { const lbOpen = $('#lb').classList.contains('o
   if (e.key === 'Escape') { if (placing) setPlacing(false); if (gsv.on) return closeGoogleStreet(); if (state.cine) stopCine(); else if (street.on && !lbOpen && !$('#modal').classList.contains('open')) exitStreet(); else if (lbOpen) $('#lb').classList.remove('open'); else closeModal(); }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const d = e.key === 'ArrowLeft' ? -1 : 1; if (lbOpen) lbStep(d); else if ($('#modal').classList.contains('open')) { const sl = $('#slides'); sl && sl.scrollBy({ left: d * sl.clientWidth, behavior: 'smooth' }); } } });
 
+/* ---------- 11c 拍照指南：這趟每天的光線時間（依真實太陽位置算）、D5600 設定、底片相機、各景點怎麼拍 ----------
+   內容在 data.js 的 PHOTO_GUIDE（相機規格有來源；拍法是一般攝影建議，畫面上有註明）。「在 3D 裡看」＝飛到那個景點並把時間調到建議的時刻。 */
+const COMPASS16 = ['北', '北北東', '東北', '東北東', '東', '東南東', '東南', '南南東', '南', '南南西', '西南', '西南西', '西', '西北西', '西北', '北北西'], compassName = az => COMPASS16[Math.round(az / 22.5) % 16];
+function sunTimes(date) {                     // 黃金時段＝太陽高度 6° 以下；藍調＝日落後到太陽在地平線下 6°
+  const s0 = solar(date, 12), cross = (from, to, el) => { const st = (to - from) / 240; for (let h = from, k = 0; k < 240; k++, h += st) { const a = solar(date, h).el, b = solar(date, h + st).el; if ((a - el) * (b - el) <= 0) return h + st * (el - a) / ((b - a) || 1); } return to; };
+  return { rise: s0.rise, set: s0.set, gAm: cross(s0.rise, s0.rise + 2, 6), gPm: cross(s0.set - 2, s0.set, 6), blue: cross(s0.set, s0.set + 1.2, -6), dawn: cross(s0.rise - 1.2, s0.rise, -6), azRise: solar(date, s0.rise).az, azSet: solar(date, s0.set).az };
+}
+const tripDate = i => { const d0 = parseDate(trip.start); return new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i); };
+function photoHour(tok, st) { if (typeof tok === 'number') return tok; const m = /^([a-zA-Z]+)([+-][\d.]+)?$/.exec(tok); return m && st[m[1]] != null ? st[m[1]] + (+m[2] || 0) : 12; }
+function previewLight(di, h, spotId) { closeModal(); if (compact() || shortScreen()) togglePanel(true); tod.play = false; tod.date = tripDate(Math.max(di, 0)); setTime(h, 1.4); const s = spotId && spotById[spotId];
+  if (s) { const az = solar(tod.date, h).az * D2R, low = solar(tod.date, h).el < 12; setHover(s.hid ? null : s.id); flyTo(s.pos, s.mainland ? 90 : 70, { phi: low ? 1.3 : 1.12, theta: low ? -az : cam.theta }); }      // 太陽低的時候鏡頭朝向太陽，直接看到逆光的樣子
+  toast(`${state.days[Math.max(di, 0)]?.md || ''} ${hhmm(h)} 的光線${s ? `・${s.name.replace(/（.*?）/g, '')}` : ''}（右下角的時間鈕可以再調）`); }
+function openPhotoGuide() { const G = PHOTO_GUIDE, link = u => `<a href="${esc(u)}" target="_blank" rel="noopener">`, ref = arr => (arr || []).map(i => G.refs[i] ? `${link(G.refs[i].u)}[${i + 1}]</a>` : '').join('');
+  const pts = arr => `<ul class="pts">${arr.map(x => `<li>${x.b ? `<b>${esc(x.b)}</b>：` : ''}${esc(x.t ?? x)} ${ref(x.src)}</li>`).join('')}</ul>`;
+  const days = state.days.map((d, i) => ({ d, i, st: sunTimes(tripDate(i)) })), dayOf = id => state.days.map((d, i) => d.stops.some(st => st.s === id) ? i : -1).filter(i => i >= 0);
+  const light = `<div class="tw"><table class="lt"><tr><th>日期</th><th>日出</th><th>早上黃金時段</th><th>傍晚黃金時段</th><th>日落（方位）</th><th>藍調到</th><th></th></tr>${days.map(({ d, i, st }) => `<tr><td>${esc(d.md)} ${esc(d.wd)}</td><td>${hhmm(st.rise)}</td><td>${hhmm(st.rise)}–${hhmm(st.gAm)}</td><td>${hhmm(st.gPm)}–${hhmm(st.set)}</td><td>${hhmm(st.set)}（${compassName(st.azSet)} ${Math.round(st.azSet)}°）</td><td>${hhmm(st.blue)}</td><td><button data-pl="${i}|${st.gPm.toFixed(3)}|">看傍晚的光</button></td></tr>`).join('')}</table></div>`;
+  const recipes = G.d5600.recipes.map(r => { const sp = r.spot && spotById[r.spot], ds = sp ? dayOf(sp.id) : [], di = ds[0] ?? 0, h = r.at != null ? photoHour(r.at, days[di]?.st || days[0].st) : null;
+    return `<div class="rc"><b>${esc(r.name)}</b><span class="set">${esc(r.set)}</span><p>${esc(r.why)}</p>${sp && h != null ? `<button data-pl="${di}|${h.toFixed(3)}|${sp.id}">在 3D 裡看 ${hhmm(h)} 的${esc(sp.name.replace(/（.*?）/g, ''))}</button>` : ''}</div>`; }).join('');
+  const spots = G.spots.filter(x => spotById[x.spot]).map(x => { const sp = spotById[x.spot], ds = dayOf(sp.id), di = ds[0] ?? 0, st = days[di]?.st || days[0].st, h = photoHour(x.at, st), so = solar(tripDate(di), h);
+    return `<tr><td><b>${esc(sp.name.replace(/（.*?）/g, ''))}</b><br><span class="nt">${ds.length ? ds.map(k => esc(state.days[k].md)).join('、') + ' 會到' : '還沒排進行程'}</span></td><td>${hhmm(h)}<br><span class="nt">${so.el > 0 ? `太陽在${compassName(so.az)}、高度 ${Math.round(so.el)}°` : (h < 12 ? '太陽還沒出來，天空先亮' : '太陽已下山，天空還亮')}</span></td><td>${esc(x.tip)}</td><td><button data-pl="${di}|${h.toFixed(3)}|${sp.id}">在 3D 裡看</button></td></tr>`; }).join('');
+  const card = sheet('photo', '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" style="vertical-align:-4px;margin-right:6px"><path d="M4 8h3.2l1.5-2.2h6.6L16.8 8H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.2" r="3.4"/></svg>拍照指南：D5600 與底片', `<div class="pg">
+    <p class="intro">${esc(G.intro)}</p><nav><a href="#pgLight">光線時間</a><a href="#pgSpots">各景點怎麼拍</a><a href="#pgD">Nikon D5600</a><a href="#pgFilm">底片相機</a><a href="#pgSea">海邊保養</a></nav>
+    <h3 id="pgLight">這趟每天的光線時間</h3><p class="tip">依小琉球的經緯度與日期算出來的太陽位置（和年曆大約差 1–3 分鐘；山或雲擋住會更早暗）。黃金時段＝太陽高度 6° 以下，光線又斜又暖；藍調＝日落後天空變深藍的那 20 分鐘左右。</p>${light}
+    ${G.moon ? `<p class="tip">${esc(G.moon.t)} ${ref(G.moon.src)}</p>` : ''}
+    <h3 id="pgSpots">這趟各景點怎麼拍</h3><p class="tip">${esc(G.spotsNote)}</p><div class="tw"><table><tr><th>景點</th><th>建議時刻</th><th>拍法</th><th></th></tr>${spots}</table></div>
+    <h3 id="pgD">Nikon D5600：先設定好這幾樣</h3><p class="tip">${esc(G.d5600.note)}</p>${pts(G.d5600.setup)}
+    <h3>D5600：照著設就能拍的六種情境</h3>${recipes}
+    <h3>D5600：拍得更好看的五個習慣</h3>${pts(G.d5600.habits)}
+    <h3 id="pgFilm">底片相機：怎麼選</h3><p class="tip">${esc(G.film.note)}</p>
+    ${G.film.cams.map(c => `<div class="rc"><b>${esc(c.name)}</b><span class="set">${esc(c.kind)}</span><p>${esc(c.why)} ${ref(c.src)}</p><p class="nt">${esc(c.watch)}</p></div>`).join('')}
+    <h3>底片：這趟帶什麼</h3>${pts(G.film.stocks)}<h3>底片：拍的時候</h3>${pts(G.film.tips)}
+    <h3 id="pgSea">海邊與浮潛：器材保養</h3>${pts(G.sea)}
+    <h3>資料來源（${esc(G.checked)} 查證）</h3><ol class="srcs">${G.refs.map(r => `<li>${link(r.u)}${esc(r.t)}</a></li>`).join('')}</ol>
+    <p class="tip">${esc(G.disclaimer)}</p></div>`);
+  card.querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { const [di, h, id] = b.dataset.pl.split('|'); previewLight(+di, +h, id || null); });
+  card.querySelectorAll('nav a').forEach(a => a.onclick = e => { e.preventDefault(); card.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+}
 /* =====================================================================
  * 12. 點擊與懸停（用螢幕距離挑最近的景點，手指粗也點得到）
  * ===================================================================== */
-function pick(e, r = TOUCH ? 34 : 22) { let best = null, bd = r * r; for (const s of SPOTS) for (const y of [0, s.h0 * (s.modelObj ? s.modelObj.scale.x : 1) * .5]) { _v.set(s.pos.x, s.pos.y + y, s.pos.z).project(camera); if (_v.z > 1) continue;
+function pick(e, r = TOUCH ? 34 : 22) { let best = null, bd = r * r; for (const s of SPOTS) if (!s.hid) for (const y of [0, s.h0 * (s.modelObj ? s.modelObj.scale.x : 1) * .5]) { _v.set(s.pos.x, s.pos.y + y, s.pos.z).project(camera); if (_v.z > 1) continue;
   const d = ((_v.x * .5 + .5) * innerWidth - e.clientX) ** 2 + ((-_v.y * .5 + .5) * innerHeight - e.clientY) ** 2; if (d < bd) { bd = d; best = s.id; } } return best; }
 let down = null;
 canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
-canvas.addEventListener('pointerup', e => { if (!down) return; const mv = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t; down = null; if (mv < 6 && dt < 500 && !state.cine) { const id = placing ? null : pick(e); if (id) selectSpot(id, true); else if (placing) dropPeg(e.clientX, e.clientY); else if (street.on) streetClick(e.clientX, e.clientY); } });
-canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !cam.busy && !sdrag) setHover(pick(e)); });
+canvas.addEventListener('pointerup', e => { if (!down) return; const mv = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t; down = null; if (mv < 6 && dt < 500 && !state.cine) { const id = placing ? null : (pickMem(e) || pick(e)); if (id) selectSpot(id, true); else if (placing) dropPeg(e.clientX, e.clientY); else if (street.on) streetClick(e.clientX, e.clientY); } });
+canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !cam.busy && !sdrag) setHover(pickMem(e) || pick(e)); });
 function togglePanel(force) { const c = force ?? !panel.classList.contains('collapsed'); panel.classList.toggle('collapsed', c); document.body.classList.toggle('pc', c); $('#btnCollapse').textContent = compact() ? (c ? '︿' : '﹀') : (c ? '›' : '‹'); }
 $('#btnCollapse').onclick = e => { e.stopPropagation(); togglePanel(); }; $('#openPanel').onclick = () => togglePanel(false);
 $('#ph').addEventListener('click', e => { if (compact() && panel.classList.contains('collapsed') && !e.target.closest('button')) togglePanel(false); });
@@ -776,18 +949,18 @@ let cineRun = 0;
 const sleep = (ms, run) => new Promise(r => { const t0 = performance.now(); (function w() { if (run !== cineRun || performance.now() - t0 >= ms) r(); else requestAnimationFrame(w); })(); });
 function subtitle(a, b) { const el = $('#cineSub'); el.classList.remove('show'); setTimeout(() => { el.innerHTML = a ? `<b>${esc(a)}</b>${b ? `<span>${esc(b)}</span>` : ''}` : ''; if (a) el.classList.add('show'); }, 260); }
 async function startCine() { if (street.on) exitStreet(true);
-  if (state.cine) return stopCine(); const run = ++cineRun; state.cine = true; document.body.classList.add('cine'); closeModal(); $('#settings').classList.remove('open'); declutter.dirty = true;
+  if (state.cine) return stopCine(); const run = ++cineRun; state.cine = true; tod.saved = { h: tod.h, date: tod.date }; document.body.classList.add('cine'); closeModal(); $('#settings').classList.remove('open'); declutter.dirty = true;
   const orbit = async (t, dist, phi, sweep, ms) => { const th = cam.theta; flyTween = gsap.to({}, { duration: .01 }); await flyTo(t, dist, { phi, theta: th + sweep * .25, dur: 2.6, ease: 'power2.inOut' }); if (run !== cineRun) return;
     await new Promise(res => { flyTween = flyTo(t, dist * .9, { phi: phi + .04, theta: cam.theta + sweep, dur: ms / 1000, ease: 'none' }); flyTween.eventCallback('onComplete', () => { flyTween = null; res(); }); const chk = () => { if (run !== cineRun) res(); else if (flyTween) requestAnimationFrame(chk); }; chk(); }); };
-  subtitle('小琉球', isOverview() ? '2027.1.29 – 2.3・六天行程' : `${day().md}（${day().wd}）${day().title}`);
+  subtitle(trip.builtin ? '小琉球' : trip.title, isOverview() ? `${tripDates(trip, state.days).long}・${state.days.length} 天行程` : `${day().md}（${day().wd}）${day().title}`);
   await orbit({ x: 0, z: 0 }, 760, 1.16, .9, 9000);
   const stops = isOverview() ? [...new Set(state.days.flatMap(d => d.stops.map(st => st.s)))].map(s => ({ s })) : day().stops;
   for (let i = 0; i < stops.length && run === cineRun; i++) { const st = stops[i], s = spotById[st.s]; if (i && stops[i - 1].s === st.s) continue;
-    subtitle(`${isOverview() ? '' : i + 1 + '．'}${s.name.replace(/（.*?）/g, '')}`, [st.t, st.n].filter(Boolean).join('　') || s.intro.slice(0, 38) + '…'); setHover(s.id);
+    subtitle(`${isOverview() ? '' : i + 1 + '．'}${s.name.replace(/（.*?）/g, '')}`, [st.t, st.n].filter(Boolean).join('　') || s.intro.slice(0, 38) + '…'); setHover(s.id); if (!isOverview()) sunFollow(st, state.active);
     await orbit(s.pos, s.mainland ? 120 : 88, 1.2, .7, 5200); }
   if (run === cineRun) stopCine(true);
 }
-function stopCine(done) { if (!state.cine) return; cineRun++; state.cine = false; document.body.classList.remove('cine'); subtitle(''); setHover(null); if (flyTween) { flyTween.kill(); flyTween = null; } declutter.dirty = true; if (done) flyToDay(); }
+function stopCine(done) { if (!state.cine) return; cineRun++; state.cine = false; document.body.classList.remove('cine'); memCleanup(); if (tod.saved) { tod.date = tod.saved.date; setTime(tod.saved.h); tod.saved = null; } subtitle(''); setHover(null); if (flyTween) { flyTween.kill(); flyTween = null; } declutter.dirty = true; if (done) flyToDay(); }
 $('#btnCine').onclick = startCine; $('#cineExit').onclick = () => stopCine(true);
 
 /* =====================================================================
@@ -908,6 +1081,195 @@ async function initPost() {
 }
 
 /* =====================================================================
+ * 17. 旅程與回憶：多趟旅程、自己拍的照片（立在 3D 地圖上）、打卡、回憶放映
+ *     資料與儲存在 trips.js／store.js／album.js，這裡只管畫面。
+ *     照片預設只存在這台裝置（IndexedDB）；要放上網站要先「匯出備份」再跑 tools/add_memories.py。
+ * ===================================================================== */
+const album = { list: [], bySpot: new Map(), visited: {}, demo: false, urls: [] };      // 目前這趟旅程的照片與打卡
+const stands = [], memGroup = new THREE.Group(); scene.add(memGroup);                   // 景點上方的拍立得（最多疊 3 張）
+const mem = { on: false, ring: null, skip: null };                                      // 回憶放映的狀態
+let modalSpot = null;
+const pad2 = n => String(n).padStart(2, '0'), shortNm = s => s.name.replace(/（.*?）/g, ''), uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const fmtT = t => { if (!t) return '時間不明'; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+function isVisited(id) { return !!album.visited[id] || album.bySpot.has(id); }
+/** 示範照片：拿這趟行程各站的 Commons 授權照片假裝是回憶（只在記憶體，不會存） */
+function demoPhotos() { const out = [], d0 = parseDate(trip.start);
+  state.days.forEach((d, di) => d.stops.forEach((st, k) => { const m = /(\d{1,2})[:：](\d{2})/.exec(st.t || ''), base = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + di, m ? +m[1] : 9 + k, m ? +m[2] : 0).getTime();
+    (PHOTOS[st.s] || []).slice(0, 3).forEach((p, j) => { if (!out.some(o => o.src === p.src)) out.push({ id: `demo-${st.s}-${di}-${j}`, spot: st.s, t: base + j * 6 * 60000, cap: p.caption, credit: [p.author, p.license].filter(Boolean).join('・'), page: p.page, remote: p.remote, w: p.w, h: p.h, src: p.src, th: p.src, own: true, demo: true }); }); }));
+  return out; }
+async function loadAlbum() { const tid = trip.id, my = ++loadAlbum.n; let list = [];
+  if (album.demo) list = demoPhotos();
+  else { list = Object.entries((ALBUM.photos || {})[tid] || {}).flatMap(([spot, a]) => a.map(p => ({ ...p, spot, th: p.th || p.src, own: true, baked: true })));
+    let rows = []; try { rows = await dbAll(tid); } catch (e) {} if (my !== loadAlbum.n) return; const seen = new Set(list.map(p => p.id)), urls = [];
+    for (const r of rows) { if (seen.has(r.id) || !r.blob) continue; const src = URL.createObjectURL(r.blob), th = r.thumb ? URL.createObjectURL(r.thumb) : src; urls.push(src, th); list.push({ id: r.id, spot: r.spot || '', t: r.t, cap: r.cap || '', w: r.w, h: r.h, src, th, own: true }); }
+    const old = album.urls; album.urls = urls; setTimeout(() => old.forEach(u => URL.revokeObjectURL(u)), 4000); }
+  list.sort((a, b) => (a.t || 0) - (b.t || 0)); album.list = list; album.bySpot = new Map();
+  for (const p of list) { if (!spotById[p.spot]) continue; if (!album.bySpot.has(p.spot)) album.bySpot.set(p.spot, []); album.bySpot.get(p.spot).push(p); }
+  album.visited = visitedOf(tid); rebuildStands(); rebuildMarkers(); renderPanel(); renderStats(); renderTrip(); }
+loadAlbum.n = 0;
+/** 沒有拍攝時間的照片（底片掃描檔）：用行程表上這一站的日期時間 */
+function guessTime(spot) { const d0 = parseDate(trip.start);
+  for (let di = 0; di < state.days.length; di++) { const st = state.days[di].stops.find(x => x.s === spot); if (st) { const m = /(\d{1,2})[:：](\d{2})/.exec(st.t || ''); return new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + di, m ? +m[1] : 12, m ? +m[2] : 0).getTime(); } } return 0; }
+const inTrip = t => { const d0 = parseDate(trip.start).getTime(); return t >= d0 && t < d0 + state.days.length * 864e5; };
+/** 加照片。spot = 景點 id；沒給就用照片裡的 GPS 找最近的景點（300 m 內），找不到先放「還沒放到景點」 */
+async function addPhotos(spot, files) { if (!files.length) return 0; if (album.demo) album.demo = false; let ok = 0, bad = 0, auto = 0, loose = 0, kept = true; toast(`處理 ${files.length} 張照片中…`);
+  for (const f of files) { try { const r = await prepPhoto(f); let sp = spot || '';
+      if (!sp && r.lat != null) { const q = toLocal(r.lat, r.lon); let bd = 30 * 30; for (const s of SPOTS) { const o = s.raw || s.pos, d = (o.x - q.x) ** 2 + (o.z - q.z) ** 2; if (d < bd) { bd = d; sp = s.id; } } if (sp) auto++; }
+      if (!sp) loose++; const t = r.timed || inTrip(r.t) ? r.t : (sp && guessTime(sp)) || r.t;
+      if (!await dbPut({ id: uid(), trip: trip.id, spot: sp, t, cap: '', w: r.w, h: r.h, blob: r.blob, thumb: r.thumb })) kept = false; ok++; } catch (e) { bad++; } }
+  if (ok && kept) askPersist(); await loadAlbum(); reopen();
+  toast(ok ? `已加入 ${ok} 張照片${auto ? `，${auto} 張依照片的定位放到景點` : ''}${loose ? `，${loose} 張還沒放到景點（到「回憶」裡指定）` : ''}${bad ? `；${bad} 個檔案讀不了` : ''}${kept ? '' : '。⚠ 這個瀏覽器不能保存照片，重新整理就會不見'}` : '這些檔案讀不了（請選照片檔）'); return ok; }
+const fileIn = $('#fileIn'), zipIn = $('#zipIn'); let fileSpot = null;
+function pickFiles(spot) { fileSpot = spot || null; fileIn.value = ''; fileIn.click(); }
+fileIn.onchange = () => { const files = [...fileIn.files]; if (files.length) addPhotos(fileSpot, files); };
+zipIn.onchange = () => { const f = zipIn.files[0]; if (f) importAlbum(f).catch(e => toast('匯入失敗：' + e.message)); };
+function reopen() { if (!$('#modal').classList.contains('open')) return; if (modalSpot) openModal(modalSpot); else if ($('#card').dataset.sheet === 'album') openAlbum(); else if ($('#card').dataset.sheet === 'trips') openTrips(); }
+function toggleVisit(id) { const on = !album.visited[id]; setVisited(trip.id, id, on ? Date.now() : 0); album.visited = visitedOf(trip.id); rebuildMarkers(); renderPanel(); renderStats(); reopen(); toast(on ? `已在「${shortNm(spotById[id])}」打卡` : '已取消打卡'); }
+async function editPhoto(m, a) {
+  if (a === 'cap') { const v = prompt('這張照片的說明', m.cap || ''); if (v == null) return; await dbUpdate(m.id, { cap: v.trim() }); }
+  else if (a === 'time') { const d = new Date(m.t || Date.now()), v = prompt('拍攝時間（照這個格式寫：2027-01-30 15:40）', `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`); if (v == null) return;
+    const mm = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(v.trim()); if (!mm) { toast('看不懂這個時間，請照 2027-01-30 15:40 這樣寫'); return; } await dbUpdate(m.id, { t: new Date(+mm[1], mm[2] - 1, +mm[3], +(mm[4] || 12), +(mm[5] || 0)).getTime() }); }
+  else if (a === 'del') { if (!confirm('刪除這張照片？（只會從這台裝置刪掉，刪了就拿不回來）')) return; await dbDel(m.id); }
+  else return;
+  $('#lb').classList.remove('open'); await loadAlbum(); reopen(); }
+
+/* ---------- 17-1 拍立得立牌：有照片的景點上方浮著一小疊，永遠面向鏡頭 ---------- */
+const polGeo = new THREE.PlaneGeometry(1, 1.2), polMat = (tex, depthTest = false) => new THREE.MeshBasicMaterial({ map: tex, toneMapped: false, depthTest, depthWrite: false, transparent: true });
+function polaroidTex(p, count) { const c = document.createElement('canvas'); c.width = 256; c.height = 308; const g = c.getContext('2d'), tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const paint = img => { g.fillStyle = '#efe9dc'; g.fillRect(0, 0, 256, 308); g.fillStyle = '#c9c2b2'; g.fillRect(0, 0, 256, 2); g.fillRect(0, 306, 256, 2); g.fillRect(0, 0, 2, 308); g.fillRect(254, 0, 2, 308);
+    const gr = g.createLinearGradient(14, 14, 242, 242); gr.addColorStop(0, '#1b4468'); gr.addColorStop(1, '#2e8f96'); g.fillStyle = gr; g.fillRect(14, 14, 228, 228);
+    if (img) { const iw = img.naturalWidth, ih = img.naturalHeight, s = Math.min(iw, ih); g.drawImage(img, (iw - s) / 2, (ih - s) / 2, s, s, 14, 14, 228, 228); }
+    const d = p.t ? new Date(p.t) : null; g.fillStyle = '#4a4338'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '600 27px system-ui, "Noto Sans TC", sans-serif'; g.fillText(d ? `${d.getMonth() + 1}/${d.getDate()}` : '', 128, 276);
+    if (count > 1) { g.fillStyle = '#ff7a59'; g.beginPath(); g.arc(220, 38, 27, 0, 7); g.fill(); g.fillStyle = '#fff'; g.font = '700 30px system-ui, sans-serif'; g.fillText(String(count), 220, 40); }
+    tex.needsUpdate = true; };
+  paint(null); const im = new Image(); im.crossOrigin = 'anonymous'; let tried = false; im.onload = () => { try { paint(im); } catch (e) {} }; im.onerror = () => { if (!tried && p.remote) { tried = true; im.src = p.remote; } }; im.src = p.th || p.src; return tex; }
+const freeMesh = o => { if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } };
+function rebuildStands() { memGroup.traverse(freeMesh); memGroup.clear(); stands.length = 0; let i = 0;
+  for (const [id, list] of album.bySpot) { const g = new THREE.Group(), n = Math.min(list.length, 3);
+    for (let k = n - 1; k >= 0; k--) { const m = new THREE.Mesh(polGeo, polMat(polaroidTex(list[k], k ? 0 : list.length))); m.position.set([0, -.3, .3][k], [0, .05, .02][k], 0); m.rotation.z = [-.05, .2, -.17][k]; m.renderOrder = 3 - k; g.add(m); }
+    g.scale.setScalar(1e-4); memGroup.add(g); stands.push({ id, s: spotById[id], g, list, ph: (i++) * 1.7, k: 0, sx: 0, sy: 0, sp: 0 }); } }
+function updateMem(dt, t, pxw) {
+  const show = !street.on && !state.g3d && !state.cine; memGroup.visible = stands.length > 0 && (show || stands.some(s => s.k > .02));
+  if (memGroup.visible) { const ppx = clamp(78 - cam.dist * .05, 38, 64);                       // 螢幕上的大小（像素）：拉遠時小一點
+    for (const st of stands) { const s = st.s, base = s.pos.y + (s.modelObj && !state.g3d ? s.h0 * s.modelObj.scale.x : 0) + cam.dist * .012; _v.set(s.pos.x, base, s.pos.z); const d = camera.position.distanceTo(_v), u = d * pxw;
+      st.k += ((show ? (state.hovered === st.id ? 1.2 : 1) : 0) - st.k) * Math.min(1, dt * 7);
+      st.g.position.set(s.pos.x, base + u * (42 + ppx * .66) + Math.sin(t * 1.5 + st.ph) * u * 3, s.pos.z); st.g.quaternion.copy(camera.quaternion); st.g.scale.setScalar(Math.max(u * ppx * st.k, 1e-4)); st.g.renderOrder = 10 + 1000 / (1 + d);   // 近的後畫
+      _v.copy(st.g.position).project(camera); st.sx = (_v.x * .5 + .5) * innerWidth; st.sy = (-_v.y * .5 + .5) * innerHeight; st.sp = !show || _v.z > 1 || _v.z < -1 ? 0 : ppx * st.k; } }
+  if (mem.ring) updateRing(dt, t);
+}
+function pickMem(e) { let best = null, bd = 1e9; for (const st of stands) { if (!st.sp) continue; const dx = Math.abs(e.clientX - st.sx), dy = Math.abs(e.clientY - st.sy); if (dx < st.sp * .66 && dy < st.sp * .72 && dx + dy < bd) { bd = dx + dy; best = st.id; } } return best; }
+
+/* ---------- 17-2 回憶放映：飛到每個有照片的地方，照片繞著地標轉出來，再一張張放大 ---------- */
+function buildRing(id) { clearRing(); const s = spotById[id], list = (album.bySpot.get(id) || []).slice(0, 12), g = new THREE.Group(); g.renderOrder = 5000;
+  const cards = list.map((p, i) => { const m = new THREE.Mesh(polGeo, polMat(polaroidTex(p, 0), true)); m.material.opacity = 0; g.add(m); const c = { m, p, a: i / list.length * Math.PI * 2, k: 0 };
+    gsap.to(c, { k: 1, duration: 1, delay: .1 * i, ease: 'back.out(1.5)' }); gsap.to(m.material, { opacity: 1, duration: .35, delay: .1 * i }); return c; });
+  scene.add(g); mem.ring = { g, s, cards, rot: 0, front: -1, c: new THREE.Vector3(), size: 1 }; }
+function clearRing() { const r = mem.ring; if (!r) return; mem.ring = null; r.cards.forEach(c => { gsap.killTweensOf(c); gsap.killTweensOf(c.m.material); freeMesh(c.m); }); scene.remove(r.g); }
+function updateRing(dt, t) { const r = mem.ring, s = r.s, top = s.pos.y + (s.modelObj ? s.h0 * s.modelObj.scale.x : 0); r.c.set(s.pos.x, top, s.pos.z); const D = camera.position.distanceTo(r.c), size = D * .15, R = D * .27; r.c.y = top + size * .8; r.size = size;
+  const ac = Math.atan2(camera.position.z - r.c.z, camera.position.x - r.c.x);
+  if (r.front >= 0 && r.cards[r.front]) { let da = ac - r.cards[r.front].a - r.rot; da = ((da + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; r.rot += da * Math.min(1, dt * 3.2); } else r.rot += dt * .3;   // 要放大的那張轉到最前面
+  for (const c of r.cards) { const a = c.a + r.rot, near = (Math.cos(a - ac) + 1) / 2;
+    c.m.position.set(r.c.x + Math.cos(a) * R * c.k, r.c.y + Math.sin(t * 1.2 + c.a * 3) * size * .04 - (1 - c.k) * size * .6, r.c.z + Math.sin(a) * R * c.k); c.m.quaternion.copy(camera.quaternion); c.m.rotateZ(Math.sin(t * .9 + c.a * 5) * .05);
+    c.m.scale.setScalar(Math.max(size * (.3 + .7 * c.k) * (.84 + .16 * near), 1e-4)); } }
+function cardRect(i) { const r = mem.ring, c = r && r.cards[i]; if (!c) return null; _v.copy(c.m.position).project(camera); return { x: (_v.x * .5 + .5) * innerWidth, y: (-_v.y * .5 + .5) * innerHeight, w: c.m.scale.x / (camera.position.distanceTo(c.m.position) * routeU.uPx.value) }; }
+/** 等 ms 毫秒；點一下畫面（mem.skip）或放映被中斷就提早結束 */
+function memWait(ms, run) { return new Promise(res => { const t0 = performance.now(); mem.skip = res; (function w() { if (run !== cineRun || performance.now() - t0 >= ms) res(); else requestAnimationFrame(w); })(); }); }
+const tweenDone = (tw, run) => new Promise(res => { if (!tw) return res(); tw.eventCallback('onComplete', () => { if (flyTween === tw) flyTween = null; res(); }); (function chk() { if (run !== cineRun || flyTween !== tw) res(); else requestAnimationFrame(chk); })(); });
+async function present(c, i, run, s) { const p = c.p, fig = $('#memFig'), img = $('#memImg'), box = $('#memShow'); if (!mem.ring) return; mem.ring.front = i;
+  await new Promise(res => { let tried = false, fin = false; const done = () => { if (fin) return; fin = true; img.onload = img.onerror = null; res(); }; img.onload = done;
+    img.onerror = () => { if (!tried && p.remote) { tried = true; img.src = p.remote; } else { img.onerror = null; img.src = placeholder(s, i, '照片載入失敗'); } }; img.src = p.src; setTimeout(done, 4000); });
+  await memWait(650, run); if (run !== cineRun) return;
+  $('#memCap').textContent = shortNm(s); $('#memMeta').textContent = [p.demo ? '示範照片' : fmtT(p.t), p.cap, p.demo ? p.credit : ''].filter(Boolean).join('・');
+  gsap.set(fig, { clearProps: 'transform,opacity' }); const fr = fig.getBoundingClientRect(), off = () => { const q = cardRect(i) || { x: innerWidth / 2, y: innerHeight / 2, w: 90 }; return { x: q.x - (fr.left + fr.width / 2), y: q.y - (fr.top + fr.height / 2), scale: q.w / Math.max(fr.width, 1) }; };
+  box.classList.add('on'); c.m.visible = false;
+  gsap.fromTo(fig, { ...off(), rotation: -9, opacity: 0 }, { x: 0, y: 0, scale: 1, rotation: i % 2 ? 1.4 : -1.4, opacity: 1, duration: .95, ease: 'power3.out' }); gsap.fromTo(img, { scale: 1 }, { scale: 1.08, duration: 6, ease: 'none' });
+  await memWait(4200, run); c.m.visible = true; if (run !== cineRun) return;
+  gsap.to(fig, { ...off(), rotation: 7, opacity: 0, duration: .5, ease: 'power2.in' }); box.classList.remove('on'); await memWait(540, run); }
+async function startMemories(only) {
+  const groups = [...album.bySpot.entries()].filter(([id]) => !only || id === only).sort((a, b) => (a[1][0].t || 0) - (b[1][0].t || 0));
+  if (!groups.length) { toast('這趟旅程還沒有放到景點上的照片'); if (!only) openAlbum(); return; }
+  if (state.cine) stopCine(); if (street.on) exitStreet(true); closeGoogleStreet(); closeModal(); $('#lb').classList.remove('open'); $('#settings').classList.remove('open');
+  const run = ++cineRun; state.cine = true; mem.on = true; document.body.classList.add('cine', 'mem'); declutter.dirty = true; tod.saved = { h: tod.h, date: tod.date };
+  const nP = groups.reduce((a, g) => a + g[1].length, 0);
+  if (!only) { subtitle(trip.title, `${tripDates(trip, state.days).long}・${groups.length} 個地方・${nP} 張照片${album.demo ? '（示範）' : ''}`); await tweenDone(flyToPoints(islandPts(), { phi: 1.05, theta: cam.theta + .5, dur: 4.2, ease: 'power2.inOut' }), run); await memWait(900, run); }
+  for (const [id, list] of groups) { if (run !== cineRun) return; const s = spotById[id], d = list[0].t ? new Date(list[0].t) : null, dist = s.mainland ? 118 : 92;
+    subtitle(shortNm(s), [d ? `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）` : '', `${list.length} 張`].filter(Boolean).join('・')); setHover(id); if (d && tod.follow) { tod.date = new Date(d.getFullYear(), d.getMonth(), d.getDate()); setTime(d.getHours() + d.getMinutes() / 60, 2); }     // 光線換成拍照那一刻
+    await tweenDone(flyTo(s.pos, dist, { phi: 1.16, theta: cam.theta + .7, dur: only ? 1.8 : 2.8, ease: 'power2.inOut' }), run); if (run !== cineRun) return;
+    buildRing(id); flyTo(s.pos, dist * .94, { phi: 1.2, theta: cam.theta + 4.2, dur: 90, ease: 'none' });                     // 放照片時背景慢慢繞著地標轉
+    await memWait(1300 + 100 * mem.ring.cards.length, run); if (run !== cineRun) return; subtitle('');
+    const cards = mem.ring.cards.slice(0, only ? 12 : 5);
+    for (let i = 0; i < cards.length; i++) { await present(cards[i], i, run, s); if (run !== cineRun) return; }
+    mem.ring.front = -1; mem.ring.cards.forEach((c, i) => { gsap.to(c, { k: 0, duration: .5, delay: .03 * i, ease: 'power2.in' }); gsap.to(c.m.material, { opacity: 0, duration: .45, delay: .03 * i }); }); await memWait(650, run); if (run !== cineRun) return; clearRing(); }
+  if (!only) { const v = new Set([...Object.keys(album.visited), ...album.bySpot.keys()]).size; subtitle(trip.title, `到訪 ${v} 個地方・${nP} 張照片`); await tweenDone(flyToPoints(islandPts(), { phi: .95, theta: cam.theta + .6, dur: 4, ease: 'power2.inOut' }), run); await memWait(1800, run); }
+  if (run === cineRun) { stopCine(!only); if (only) flyTo(spotById[only].pos, 95, { phi: 1.0 }); }
+}
+function memCleanup() { if (!mem.on) return; mem.on = false; const sk = mem.skip; mem.skip = null; sk && sk(); clearRing(); document.body.classList.remove('mem'); gsap.killTweensOf($('#memFig')); gsap.killTweensOf($('#memImg')); $('#memShow').classList.remove('on'); gsap.set($('#memFig'), { opacity: 0 }); }
+$('#memShow').addEventListener('click', () => { mem.skip && mem.skip(); });
+
+/* ---------- 17-3 旅程：切換、新增、刪除 ---------- */
+function renderTrip() { $('#tripName').textContent = trip.title; $('#tripRange').textContent = tripDates(trip, state.days).long + (trip.who ? '・' + trip.who : ''); document.title = `${trip.title}｜3D 互動旅遊手冊`;
+  const n = album.list.length, b = $('#btnMem'); b.classList.toggle('has', n > 0); b.querySelector('i').textContent = n ? (album.demo ? '示範' : n) : ''; }
+function sheet(kind, title, html) { if (state.cine) stopCine(); closeGoogleStreet(); modalSpot = null; const card = $('#card'); card.className = 'card guide'; card.dataset.sheet = kind;
+  card.innerHTML = `<div class="gh"><h2>${title}</h2><button class="close" id="mClose" aria-label="關閉">×</button></div><div class="cb">${html}</div>`; $('#modal').classList.add('open'); $('#mClose').onclick = closeModal; card.scrollTop = 0; return card; }
+function switchTrip(id, quiet) { const t = listTrips().find(x => x.id === id); if (!t) return false; if (state.cine) stopCine(); if (street.on) exitStreet(true);
+  trip = t; setCurrentTrip(id); album.demo = false; state.days = loadTripDays(trip, validDays); state.active = -1; state.cursor = 0; document.body.classList.add('ov'); closeModal();
+  renderRail(); refresh(); renderTrip(); loadAlbum(); const tw = flyTo(cam.target, Math.min(cam.maxDist, cam.dist * 2.2 + 300), { dur: .8, ease: 'power2.in' }); tw.eventCallback('onComplete', () => { flyTween = null; flyToDay({ theta: -.5, phi: .9, dur: 2.2, ease: 'power2.out' }); });   // 先拉高再降下來，像換了一趟旅程
+  if (!quiet) toast(`已切換到「${t.title}」`); return true; }
+function newTrip(title, start, n) { if (!/^\d{4}-\d{2}-\d{2}$/.test(start || '')) { toast('請選出發日'); return null; } const t = createTrip({ title, start, n }); if (!t) { toast('建立失敗：這個瀏覽器不能儲存資料'); return null; } switchTrip(t.id, true); toast(`已建立「${t.title}」。從左側選一天，再把景點加進去`); return t; }
+async function removeTrip(id) { const t = listTrips().find(x => x.id === id); if (!t || t.builtin || t.baked) return false; for (const r of await dbAll(id)) await dbDel(r.id); deleteTrip(id); if (trip.id === id) switchTrip(listTrips()[0].id, true); return true; }
+function openTrips() { const all = listTrips();
+  const card = sheet('trips', '旅程', `<p class="tip">每趟旅程有自己的行程、打卡和照片。目前都用同一張 3D 地圖（小琉球＋東港）。</p>
+    <ul class="trips">${all.map(t => { const days = t.id === trip.id ? state.days : loadTripDays(t, validDays), n = days.reduce((a, d) => a + d.stops.length, 0);
+      return `<li class="${t.id === trip.id ? 'on' : ''}" data-id="${esc(t.id)}"><div class="ti"><b>${esc(t.title)}</b><small>${esc(tripDates(t, days).long)}・${days.length} 天・${n} 站</small><small class="pc"></small></div>
+        <span class="ta">${t.id === trip.id ? '<em>目前</em>' : '<button data-a="go" class="pri">切換</button>'}${!t.builtin && !t.baked ? '<button data-a="ren">改名</button><button data-a="del">刪除</button>' : ''}</span></li>`; }).join('')}</ul>
+    <h3>新增一趟旅程</h3>
+    <form class="newtrip" id="newTrip"><label>名稱<input name="title" required maxlength="30" placeholder="例如：小琉球 夏天再訪"></label><label>出發日<input name="start" type="date" required></label><label>天數<input name="n" type="number" min="1" max="30" value="3" required></label><button class="pri">建立</button></form>
+    <p class="tip">要去別的地方（不是小琉球／東港）：那裡的 3D 地圖要另外製作，做好之後才能在這裡選。</p>`);
+  card.querySelectorAll('.trips li').forEach(li => { const id = li.dataset.id, t = all.find(x => x.id === id);
+    li.querySelectorAll('button').forEach(b => b.onclick = async () => { const a = b.dataset.a;
+      if (a === 'go') switchTrip(id);
+      else if (a === 'ren') { const v = prompt('旅程名稱', t.title); if (v && v.trim()) { renameTrip(id, v.trim()); if (trip.id === id) { trip.title = v.trim(); renderTrip(); } openTrips(); } }
+      else if (a === 'del') { if (!confirm(`刪除「${t.title}」？這趟的行程、打卡和存在這台裝置的照片都會刪掉，拿不回來。`)) return; await removeTrip(id); if ($('#modal').classList.contains('open')) openTrips(); } });
+    (async () => { const ids = new Set(Object.values((ALBUM.photos || {})[id] || {}).flat().map(p => p.id)); try { for (const r of await dbAll(id)) ids.add(r.id); } catch (e) {} const el = li.querySelector('.pc'); if (el) el.textContent = `${ids.size} 張照片・打卡 ${Object.keys(visitedOf(id)).length} 站`; })(); });
+  $('#newTrip').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); newTrip(f.get('title'), f.get('start'), +f.get('n')); }; }
+$('#btnTrip').onclick = openTrips;
+$('#dayTitle').onclick = () => { if (isOverview() || trip.builtin) return; const v = prompt('這一天的標題', day().title); if (v && v.trim()) { day().title = v.trim(); refresh(); } };
+
+/* ---------- 17-4 回憶相簿：這趟旅程的照片總覽、示範、備份 ---------- */
+async function setDemo(on) { album.demo = !!on; await loadAlbum(); reopen(); toast(on ? '示範中：用網路上的授權照片假裝是你的回憶，不會存起來' : '已結束示範'); }
+function openAlbum() { const n = album.list.length, used = usedAnywhere(), v = [...used].filter(isVisited).length, un = album.list.filter(p => !spotById[p.spot]), groups = new Map();
+  for (const p of album.list) { if (!spotById[p.spot]) continue; const d = p.t ? new Date(p.t) : null, key = d ? `${d.getMonth() + 1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）` : '時間不明'; if (!groups.has(key)) groups.set(key, new Map()); const g = groups.get(key); if (!g.has(p.spot)) g.set(p.spot, []); g.get(p.spot).push(p); }
+  const thumb = p => `<button class="ath" data-id="${esc(p.id)}" aria-label="看大圖"><img loading="lazy" alt="" src="${esc(p.th || p.src)}"></button>`, noPhoto = Object.keys(album.visited).filter(id => spotById[id] && !album.bySpot.has(id));
+  const opts = [...new Set([...state.days.flatMap(d => d.stops.map(st => st.s)), ...SPOTS.map(s => s.id)])].map(id => `<option value="${id}">${esc(shortNm(spotById[id]))}</option>`).join('');
+  const card = sheet('album', `回憶｜${esc(trip.title)}`, `<div class="astat"><span><b>${n}</b> 張照片</span><span>已到訪 <b>${v}</b> / ${used.size} 站</span>${album.demo ? '<span class="demo">示範中：這些是網路上的授權照片，不是你的</span>' : ''}</div>
+    <div class="acts"><button class="pri" id="aPlay">▶ 回憶放映</button><button id="aAdd">＋ 加入照片</button><button id="aDemo">${album.demo ? '結束示範' : '用示範照片試看'}</button><button id="aExp">匯出備份</button><button id="aImp">匯入備份</button></div>
+    <p class="tip">照片只存在<b>這台裝置的瀏覽器</b>裡，不會上傳到網路。換一台裝置、清除瀏覽資料，或太久沒開這個網頁，都可能不見，重要的照片請按「匯出備份」留一份。${dbOk() ? '' : '<br>⚠ 這個瀏覽器目前不能保存照片（可能是無痕模式），重新整理就會不見。'}</p>
+    ${un.length ? `<h3>還沒放到景點（${un.length}）</h3><div class="agrid un">${un.map(p => `<div class="aun">${thumb(p)}<select data-id="${esc(p.id)}" aria-label="放到哪個景點"><option value="">放到…</option>${opts}</select></div>`).join('')}</div>` : ''}
+    ${[...groups].map(([key, g]) => `<h3>${esc(key)}</h3>${[...g].map(([sid, l]) => `<div class="asp"><button class="go" data-id="${sid}">${esc(shortNm(spotById[sid]))}<small>${l.length} 張</small></button><div class="agrid">${l.map(thumb).join('')}</div></div>`).join('')}`).join('')}
+    ${n ? '' : '<div class="aempty">這趟旅程還沒有照片。<br>到了景點之後，打開那個景點的卡片按「＋ 加入我們的照片」；<br>或在這裡按「＋ 加入照片」一次選很多張（手機拍的照片有定位的話，會自動放到最近的景點）。<br>想先看看效果，可以按「用示範照片試看」。</div>'}
+    ${noPhoto.length ? `<h3>打卡了但還沒有照片</h3><p class="tip">${noPhoto.map(id => esc(shortNm(spotById[id]))).join('、')}</p>` : ''}`);
+  $('#aPlay').onclick = () => startMemories(); $('#aAdd').onclick = () => pickFiles(null); $('#aDemo').onclick = () => setDemo(!album.demo); $('#aExp').onclick = () => exportAlbum().catch(e => toast('匯出失敗：' + e.message)); $('#aImp').onclick = () => { zipIn.value = ''; zipIn.click(); };
+  card.querySelectorAll('.ath').forEach(b => b.onclick = () => { const p = album.list.find(q => q.id === b.dataset.id); if (!p) return; const s = spotById[p.spot];
+    if (s) { const pl = photoList(s).filter(q => q.own); openLightbox(s, pl, Math.max(0, pl.findIndex(q => q.mem.id === p.id))); }
+    else { const pl = un.map((q, i) => ({ src: q.src, caption: q.cap || '還沒放到景點', credit: `我們拍的・${fmtT(q.t)}`, page: '', own: true, mem: q, i })); openLightbox({ id: 'none', name: '還沒放到景點' }, pl, un.indexOf(p)); } });
+  card.querySelectorAll('.aun select').forEach(sel => sel.onchange = async () => { if (!sel.value) return; await dbUpdate(sel.dataset.id, { spot: sel.value }); await loadAlbum(); openAlbum(); });
+  card.querySelectorAll('.asp .go').forEach(b => b.onclick = () => { closeModal(); selectSpot(b.dataset.id, true); }); }
+$('#btnMem').onclick = openAlbum;
+/** 備份檔：album.json（旅程、行程、打卡、照片資料）＋ photos/<id>.jpg ＋ thumbs/<id>.jpg */
+async function exportAlbum() { const rows = await dbAll(trip.id), files = [], meta = { v: 1, app: 'xlq3d', exported: new Date().toISOString(), trip: { id: trip.id, title: trip.title, start: trip.start, builtin: !!trip.builtin, days: state.days }, visited: album.visited, photos: [] };
+  for (const r of rows) { if (!r.blob) continue; meta.photos.push({ id: r.id, spot: r.spot || '', t: r.t, cap: r.cap || '', w: r.w, h: r.h }); files.push({ name: `photos/${r.id}.jpg`, data: new Uint8Array(await r.blob.arrayBuffer()) }); if (r.thumb) files.push({ name: `thumbs/${r.id}.jpg`, data: new Uint8Array(await r.thumb.arrayBuffer()) }); }
+  files.unshift({ name: 'album.json', data: new TextEncoder().encode(JSON.stringify(meta, null, 1)) }); const blob = zipStore(files), a = document.createElement('a'), d = new Date();
+  a.href = URL.createObjectURL(blob); a.download = `xlq-album-${trip.id}-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}.zip`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+  toast(`已匯出備份（${meta.photos.length} 張照片、行程與打卡）`); return blob; }
+async function importAlbum(file) { const files = await unzip(await file.arrayBuffer()), mj = files.find(f => f.name === 'album.json'); if (!mj) throw new Error('這不是這個手冊匯出的備份檔');
+  const meta = JSON.parse(new TextDecoder().decode(mj.data)); if (meta.app !== 'xlq3d' || !meta.trip || !meta.trip.id) throw new Error('這不是這個手冊匯出的備份檔');
+  const tid = meta.trip.id, by = new Map(files.map(f => [f.name, f.data])); let n = 0;
+  if (!listTrips().some(t => t.id === tid)) upsertTrip({ id: tid, title: meta.trip.title || '匯入的旅程', start: meta.trip.start, days: (meta.trip.days || []).map(d => ({ md: d.md, wd: d.wd, title: d.title, stops: (d.stops || []).filter(st => st && spotById[st.s]) })) });
+  for (const p of meta.photos || []) { const d = by.get(`photos/${p.id}.jpg`); if (!d) continue; const th = by.get(`thumbs/${p.id}.jpg`); await dbPut({ id: p.id, trip: tid, spot: p.spot || '', t: p.t, cap: p.cap || '', w: p.w, h: p.h, blob: new Blob([d], { type: 'image/jpeg' }), thumb: th ? new Blob([th], { type: 'image/jpeg' }) : null }); n++; }
+  for (const [k, t] of Object.entries(meta.visited || {})) if (t && spotById[k]) setVisited(tid, k, t);
+  if (tid !== trip.id) switchTrip(tid, true); else { album.demo = false; await loadAlbum(); reopen(); } toast(`已匯入「${meta.trip.title || tid}」：${n} 張照片`); return n; }
+
+/* =====================================================================
  * 16. 啟動與動畫迴圈
  * ===================================================================== */
 const clock = new THREE.Clock(), compass = $('#compass svg'); let frame = 0, slow = 0, perfN = 0, perfT = performance.now(), fpsNow = 60, ready = false;
@@ -925,10 +1287,11 @@ function loop() {
   // 陰影範圍跟著鏡頭走，但只有「移動超過範圍的 1/5、縮放變化超過 25%、或場景內容換了」才重算（每格重算要多花約 15 ms）
   { const sr = clamp(cam.dist * .9, 70, 800), k = shadowKey, moved = Math.hypot(cam.target.x - k.x, cam.target.z - k.z);
     if (shadowDirty || moved > k.r * .2 || sr > k.r * 1.25 || sr < k.r * .75) { shadowDirty = false; shadowKey = { x: cam.target.x, z: cam.target.z, r: sr };
-      sun.target.position.copy(cam.target); sun.position.copy(cam.target).addScaledVector(SUN_DIR, 900);
+      sun.target.position.copy(cam.target); sun.position.copy(cam.target).addScaledVector(LIGHT_DIR, 900);
       Object.assign(sun.shadow.camera, { left: -sr, right: sr, top: sr, bottom: -sr, near: 100, far: 1900 }); sun.shadow.camera.updateProjectionMatrix(); renderer.shadowMap.needsUpdate = true; } }
   // 模型大小隨距離變化：遠看是醒目的圖示，靠近縮回接近真實比例
   for (const m of scaled) { const k = m.k * clamp(camera.position.distanceTo(m.o.position) / m.far, m.min, 1); m.o.scale.setScalar(m.o.scale.x + (k - m.o.scale.x) * Math.min(1, dt * 8)); }
+  updateMem(dt, t, pxw); if (tod.play) { tod.h = (tod.h + dt * 1.2) % 24; applyTime(); updateTimeUI(); }
   for (const a of animated) {
     if (a.type === 'beam') { const b = a.o.userData.beam, ang = t * .9; b.rotation.y = ang; const wa = ang + a.o.rotation.y, dx = camera.position.x - a.o.position.x, dz = camera.position.z - a.o.position.z, l = Math.hypot(dx, dz) || 1;
       const f = Math.pow(Math.abs((Math.cos(wa) * dx - Math.sin(wa) * dz) / l), 40), fl = a.o.userData.flare; fl.scale.setScalar(3.2 + f * 11); fl.material.opacity = .45 + f * .55; }       // 光束掃到鏡頭時閃一下
@@ -959,6 +1322,7 @@ function resize() { togglePanel(panel.classList.contains('collapsed')); camera.a
 addEventListener('resize', resize);
 
 async function init() {
+  if (!window.gsap) throw new Error('動畫元件（GSAP）沒有載入成功，請確認網路後重新整理');
   document.body.classList.add('ov');
   await loadRasters();
   waterMat.uniforms.uSdf.value = sdfTex; waterMat.uniforms.uDg.value = dgTex; waterMat.uniforms.uReg.value = regTex;
@@ -966,7 +1330,7 @@ async function init() {
   P.region = makePatch('region', RG_RECT, 255, 255, sunk); P.donggang = makePatch('donggang', DG_RECT, MOBILE ? 120 : 220, MOBILE ? 110 : 200, dgY);
   P.island = makePatch('island', IS_RECT, MOBILE ? 260 : 400, MOBILE ? 260 : 400, islandY, true);
   P.region.setCanvas(paintRegion(), 'vector'); P.donggang.setCanvas(paintDonggang(), 'vector'); P.island.setCanvas(paintIsland(), 'vector');
-  buildGraph(); placeSpots(); buildBuildings(); buildTrees(); onIslandTexture(); rebuildModels(); renderRail(); refresh(); updateAttr();
+  applyTime(); updateTimeUI(); buildGraph(); placeSpots(); buildBuildings(); buildDetails(); buildTrees(); onIslandTexture(); rebuildModels(); renderRail(); refresh(); updateAttr(); renderTrip(); loadAlbum();
   if (compact() || shortScreen()) togglePanel(true);
   ready = true; loop();
   const l = $('#loading'); l.style.opacity = 0; setTimeout(() => l.remove(), 900);
@@ -975,5 +1339,5 @@ async function init() {
   loadImagery().then(ok => { if (!ok) toast('連不到衛星圖磚，目前顯示內建的向量地圖（道路與地形仍是真實資料）'); else { let on = false; try { on = !!localStorage.getItem(LS_G3D) && !!getKey(); } catch (e) {} if (on) { $('#chkG3d').checked = true; setG3D(true); } } });
   if (!localStorage.getItem('xlq3d-hint')) { setTimeout(() => toast(TOUCH ? '單指拖曳移動・雙指縮放／旋轉・右下角 ⟲ ⟳ 也能轉' : '左鍵拖曳移動・滾輪縮放・右鍵拖曳或右下角 ⟲ ⟳ 旋轉'), 3800); try { localStorage.setItem('xlq3d-hint', '1'); } catch (e) {} }
 }
-window.__xlq = { state, SPOTS, segment, cam, P, animated, renderer, scene, water, get treeMesh() { return treeMesh; }, get buildingMesh() { return buildingMesh; }, get post() { return !!composer; }, get perf() { return { fps: Math.round(fpsNow), post: !!composer, treeLod, pixelRatio }; }, set post(v) { if (!v) composer = null; }, toLocal, openModal, setDay, flyTo, startCine, stopCine, TURTLE_SPOTS, openTurtleGuide, street, enterStreet, exitStreet, streetForward, gsv, openGoogleStreet, closeGoogleStreet, get rider() { return rider; }, riderObj, get ready() { return ready; }, get g3d() { return g3d; } };
+window.__xlq = { state, SPOTS, segment, cam, P, animated, renderer, scene, water, get treeMesh() { return treeMesh; }, get buildingMesh() { return buildingMesh; }, get post() { return !!composer; }, get perf() { return { fps: Math.round(fpsNow), post: !!composer, treeLod, pixelRatio }; }, set post(v) { if (!v) composer = null; }, toLocal, openModal, setDay, flyTo, startCine, stopCine, TURTLE_SPOTS, openTurtleGuide, street, enterStreet, exitStreet, streetForward, setGems, addToDay, openPhotoGuide, dbDel, gsv, openGoogleStreet, closeGoogleStreet, get rider() { return rider; }, riderObj, tod, setTime, solar, album, stands, mem, get trip() { return trip; }, listTrips, switchTrip, newTrip, removeTrip, addPhotos, loadAlbum, setDemo, openAlbum, openTrips, startMemories, exportAlbum, importAlbum, toggleVisit, get ready() { return ready; }, get g3d() { return g3d; } };
 init().catch(err => { console.error(err); const m = $('#loadMsg'); if (m) m.textContent = '載入失敗：' + err.message + '（請用 http:// 開啟，不能直接點兩下開檔案）'; });

@@ -119,6 +119,27 @@
 | 東港碼頭（東琉線交通船） | `assets/photos/pier/02.jpg` | 泰富3號交通船 | 交通部航港局 | Attribution (GWOIA) | [泰富3號渡輪.jpg](https://commons.wikimedia.org/wiki/File:%E6%B3%B0%E5%AF%8C3%E8%99%9F%E6%B8%A1%E8%BC%AA.jpg) |
 | 東港碼頭（東琉線交通船） | `assets/photos/pier/03.jpg` | 東港漁港的東港泊區 | TimChen | CC BY-SA 4.0 | [東港鹽埔漁港-東港泊區.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E9%B9%BD%E5%9F%94%E6%BC%81%E6%B8%AF-%E6%9D%B1%E6%B8%AF%E6%B3%8A%E5%8D%80.jpg) |
 | 東港碼頭（東琉線交通船） | `assets/photos/pier/04.jpg` | 東港漁港的漁船 | 雅婕 | CC BY-SA 4.0 | [屏東縣東港漁港.jpg](https://commons.wikimedia.org/wiki/File:%E5%B1%8F%E6%9D%B1%E7%B8%A3%E6%9D%B1%E6%B8%AF%E6%BC%81%E6%B8%AF.jpg) |
+| 靈山寺廟埕 | `assets/photos/g_lingshan/01.jpg` | 靈山寺 | Outlookxp | CC BY-SA 4.0 | [小琉球靈山寺.jpg](https://commons.wikimedia.org/wiki/File:%E5%B0%8F%E7%90%89%E7%90%83%E9%9D%88%E5%B1%B1%E5%AF%BA.jpg) |
+| 靈山寺廟埕 | `assets/photos/g_lingshan/02.jpg` | 靈山寺正面 | Koala0090 | CC BY-SA 4.0 | [靈山寺正立面.jpg](https://commons.wikimedia.org/wiki/File:%E9%9D%88%E5%B1%B1%E5%AF%BA%E6%AD%A3%E7%AB%8B%E9%9D%A2.jpg) |
+| 靈山寺廟埕 | `assets/photos/g_lingshan/03.jpg` | 小南海靈山寺正門 | Koala0090 | CC BY-SA 4.0 | [小南海靈山寺正門照.jpg](https://commons.wikimedia.org/wiki/File:%E5%B0%8F%E5%8D%97%E6%B5%B7%E9%9D%88%E5%B1%B1%E5%AF%BA%E6%AD%A3%E9%96%80%E7%85%A7.jpg) |
+| 靈山寺廟埕 | `assets/photos/g_lingshan/04.jpg` | 靈山寺凌霄寶殿 | Koala0090 | CC BY-SA 4.0 | [靈山寺凌霄寶殿.jpg](https://commons.wikimedia.org/wiki/File:%E9%9D%88%E5%B1%B1%E5%AF%BA%E5%87%8C%E9%9C%84%E5%AF%B6%E6%AE%BF.jpg) |
+| 琉球教會 | `assets/photos/g_church/01.jpg` | 琉球教會 | Koala0090 | CC BY-SA 4.0 | [琉球教會.jpg](https://commons.wikimedia.org/wiki/File:%E7%90%89%E7%90%83%E6%95%99%E6%9C%83.jpg) |
+| 琉球教會 | `assets/photos/g_church/02.jpg` | 琉球教會 | Koala0090 | CC BY-SA 4.0 | [琉球教會2.jpg](https://commons.wikimedia.org/wiki/File:%E7%90%89%E7%90%83%E6%95%99%E6%9C%832.jpg) |
+| 琉球海洋驛站 | `assets/photos/g_station/01.jpg` | 原職業訓導第三總隊舊址（國家人權博物館照片） | ​國家人權博物館 | CC BY 3.0 | [原臺灣省保安司令部職業訓導第三總隊（小琉球） 02.jpg](https://commons.wikimedia.org/wiki/File:%E5%8E%9F%E8%87%BA%E7%81%A3%E7%9C%81%E4%BF%9D%E5%AE%89%E5%8F%B8%E4%BB%A4%E9%83%A8%E8%81%B7%E6%A5%AD%E8%A8%93%E5%B0%8E%E7%AC%AC%E4%B8%89%E7%B8%BD%E9%9A%8A%EF%BC%88%E5%B0%8F%E7%90%89%E7%90%83%EF%BC%89_02.jpg) |
+| 小琉球水仙宮 | `assets/photos/g_shuixian/01.jpg` | 小琉球水仙宮 | Takada63 | CC BY-SA 4.0 | [小琉球水仙宮.jpg](https://commons.wikimedia.org/wiki/File:%E5%B0%8F%E7%90%89%E7%90%83%E6%B0%B4%E4%BB%99%E5%AE%AE.jpg) |
+| 小琉球水仙宮 | `assets/photos/g_shuixian/02.jpg` | 水仙宮的欽點五毒大神 | Takada63 | CC BY-SA 4.0 | [小琉球水仙宮欽點五毒大神.jpg](https://commons.wikimedia.org/wiki/File:%E5%B0%8F%E7%90%89%E7%90%83%E6%B0%B4%E4%BB%99%E5%AE%AE%E6%AC%BD%E9%BB%9E%E4%BA%94%E6%AF%92%E5%A4%A7%E7%A5%9E.jpg) |
+| 小琉球機場舊址 | `assets/photos/g_airport/01.jpg` | 直升機起降場（2009 年拍攝，現況可能不同） | Jessepylin | CC BY-SA 3.0 | [小琉球直昇機起降場.JPG](https://commons.wikimedia.org/wiki/File:%E5%B0%8F%E7%90%89%E7%90%83%E7%9B%B4%E6%98%87%E6%A9%9F%E8%B5%B7%E9%99%8D%E5%A0%B4.JPG) |
+| 東港神社遺跡 | `assets/photos/g_shrine/01.jpg` | 海濱國小孔子祠（原東港神社正殿改建） | Outlookxp | CC BY-SA 4.0 | [海濱國小孔子祠.jpg](https://commons.wikimedia.org/wiki/File:%E6%B5%B7%E6%BF%B1%E5%9C%8B%E5%B0%8F%E5%AD%94%E5%AD%90%E7%A5%A0.jpg) |
+| 東港神社遺跡 | `assets/photos/g_shrine/02.jpg` | 孔子祠近照 | Outlookxp | CC BY-SA 4.0 | [東港鎮海濱國小孔子祠近照.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E9%8E%AE%E6%B5%B7%E6%BF%B1%E5%9C%8B%E5%B0%8F%E5%AD%94%E5%AD%90%E7%A5%A0%E8%BF%91%E7%85%A7.jpg) |
+| 東港神社遺跡 | `assets/photos/g_shrine/03.jpg` | 東港神社的石橋 | Outlookxp | CC BY-SA 4.0 | [東港神社石橋.JPG](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E7%A5%9E%E7%A4%BE%E7%9F%B3%E6%A9%8B.JPG) |
+| 東港神社遺跡 | `assets/photos/g_shrine/04.jpg` | 捐款芳名柱與燈籠 | Outlookxp | CC BY-SA 4.0 | [東港神社捐款芳名柱與燈籠.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E7%A5%9E%E7%A4%BE%E6%8D%90%E6%AC%BE%E8%8A%B3%E5%90%8D%E6%9F%B1%E8%88%87%E7%87%88%E7%B1%A0.jpg) |
+| 東港神社遺跡 | `assets/photos/g_shrine/05.jpg` | 1936 年的東港神社（舊照） | 臺灣地方自治協會 | Public domain | [東港神社.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E7%A5%9E%E7%A4%BE.jpg) |
+| 海之坵（黑鮪魚雕塑） | `assets/photos/g_tuna/01.jpg` | 海之坵與黑鮪魚雕塑 | Outlookxp | CC BY 4.0 | [東港漁港海之坵與黑鮪魚雕塑.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E6%BC%81%E6%B8%AF%E6%B5%B7%E4%B9%8B%E5%9D%B5%E8%88%87%E9%BB%91%E9%AE%AA%E9%AD%9A%E9%9B%95%E5%A1%91.jpg) |
+| 海之坵（黑鮪魚雕塑） | `assets/photos/g_tuna/02.jpg` | 黑鮪魚雕塑與看台 | Outlookxp | CC BY 4.0 | [東港黑鮪魚雕塑與海之坵看台.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E9%BB%91%E9%AE%AA%E9%AD%9A%E9%9B%95%E5%A1%91%E8%88%87%E6%B5%B7%E4%B9%8B%E5%9D%B5%E7%9C%8B%E5%8F%B0.jpg) |
+| 海之坵（黑鮪魚雕塑） | `assets/photos/g_tuna/03.jpg` | 黑鮪魚雕塑近照 | Outlookxp | CC BY 4.0 | [東港黑鮪魚雕塑魚身.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E9%BB%91%E9%AE%AA%E9%AD%9A%E9%9B%95%E5%A1%91%E9%AD%9A%E8%BA%AB.jpg) |
+| 東港魚市場 | `assets/photos/g_auction/01.jpg` | 東港漁港（不是拍賣場內部） | Pbdragonwang | CC BY-SA 4.0 | [東港漁港與東港海事.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E6%BC%81%E6%B8%AF%E8%88%87%E6%9D%B1%E6%B8%AF%E6%B5%B7%E4%BA%8B.jpg) |
+| 鎮海公園 | `assets/photos/g_zhenhai/01.jpg` | 從觀海樓看鎮海公園的沙灘（2019 年） | Aa7778273 | CC BY-SA 4.0 | [從東港觀海樓望鎮海公園沙灘.JPG](https://commons.wikimedia.org/wiki/File:%E5%BE%9E%E6%9D%B1%E6%B8%AF%E8%A7%80%E6%B5%B7%E6%A8%93%E6%9C%9B%E9%8E%AE%E6%B5%B7%E5%85%AC%E5%9C%92%E6%B2%99%E7%81%98.JPG) |
+| 鎮海公園 | `assets/photos/g_zhenhai/02.jpg` | 公園旁的鎮海宮 | Outlookxp | CC BY-SA 4.0 | [東港鎮海宮.jpg](https://commons.wikimedia.org/wiki/File:%E6%9D%B1%E6%B8%AF%E9%8E%AE%E6%B5%B7%E5%AE%AE.jpg) |
 
 ## 沒有照片的景點
 

@@ -8,3 +8,7 @@ __pycache__/
 # 私人對話記憶（不進公開 repo）
 CLAUDE.local.md
 _對話記憶/
+
+# 自己的旅行照片（tools/add_memories.py 的輸出）。這個 repo 是公開的，預設不進 git；
+# 真的決定要公開照片，才把下面這行拿掉（src/album.js 也要一起 commit，不然線上會找不到圖）。
+assets/memories/

@@ -144,7 +144,11 @@ async def run(b, name, vp, mobile, fails, errors):
     t1 = await pg.evaluate('__xlq.cam.theta')
     check(abs(abs(t1 - t0) - 0.785) < .1, f'按 ⟳ 旋轉 45°（{t1 - t0:+.2f} rad）')
     await pg.locator('#compass').click()
-    await pg.wait_for_timeout(1300)
+    try:                # 等到真的轉回去（機器忙的時候動畫會慢一點，固定等 1.3 秒不夠）
+        await pg.wait_for_function('Math.abs(((__xlq.cam.theta + Math.PI) % (2 * Math.PI)) - Math.PI) < .03', timeout=6000)
+    except Exception:  # noqa: BLE001
+        pass
+    await pg.wait_for_timeout(300)
     t2 = await pg.evaluate('__xlq.cam.theta')
     check(abs(((t2 + 3.14159) % 6.28318) - 3.14159) < .03, '點指北針轉回北方朝上')
 
@@ -255,6 +259,99 @@ async def run(b, name, vp, mobile, fails, errors):
     await pg.wait_for_timeout(300)
     check(await pg.evaluate("!__xlq.gsv.on && !document.body.classList.contains('gsv')") is True, 'Esc 關閉嵌入的街景')
     await pg.unroute('**/maps/embed/**')
+
+    # ── v0.7 時間與光線：太陽位置算得對；調到晚上會進入夜景；時間面板完整在畫面內
+    sol = await pg.evaluate("(() => { const s = __xlq.solar(new Date(2027, 0, 29), 12); return [s.rise, s.set]; })()")
+    check(abs(sol[0] - 6.633) < .06 and abs(sol[1] - 17.733) < .06, f'1/29 日出／日落 = {sol[0]:.2f}／{sol[1]:.2f} 時（中央氣象署屏東縣：06:38／17:44）')
+    await pg.evaluate('__xlq.setTime(20, 0)')
+    await pg.wait_for_timeout(700)
+    check(await pg.evaluate('__xlq.tod.el') < -10 and '20:00' in await pg.inner_text('#btnTime'), '時間調到 20:00：太陽在地平線下、右下角按鈕顯示 20:00')
+    await shot('night')
+    await pg.evaluate("document.querySelector('#btnTime').click()")
+    await pg.wait_for_timeout(500)
+    tb = await pg.evaluate("(() => { const r = document.querySelector('#timeBox').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom, r.width] })()")
+    check(tb[4] > 200 and tb[0] >= -1 and tb[1] >= -1 and tb[2] <= vw + 1 and tb[3] <= vh + 1, '時間面板打得開，而且完整在畫面內')
+    await pg.evaluate("document.querySelector('#btnTime').click(); __xlq.setTime(10.5, 0)")
+    await pg.wait_for_timeout(500)
+
+    # ── v0.7 私房景點：平常不顯示；按左側「私房」才出現星號圖釘與清單；卡片有來源與可信度；可以直接加進某一天
+    ng = await pg.evaluate("__xlq.SPOTS.filter(s => s.gem).length")
+    check(ng >= 12 and await pg.locator('.mk.gem').count() == 0, f'{ng} 個私房景點平常不顯示在地圖上')
+    await pg.evaluate("document.querySelector('#rail [data-x=gems]').click()")
+    await pg.wait_for_timeout(2200)
+    check(await pg.locator('.mk.gem').count() == ng and await pg.locator('.dcard.gem').count() == ng and '私房' in await pg.inner_text('#dayTitle'), '按「私房」：星號圖釘與清單都出現')
+    check(await pg.evaluate("__xlq.SPOTS.filter(s => s.gem).every(s => s.refs && s.refs.length && s.conf && s.src)") is True, '每個私房景點都有來源連結、可信度與座標來源')
+    await shot('gems')
+    await pg.evaluate("document.querySelector('.dcard.gem[data-id=g_lingshan]').click()")
+    await pg.wait_for_timeout(1600)
+    g = await pg.inner_text('#modal')
+    check(all(k in g for k in ['靈山寺', '來源', '可信度', '加進哪一天']) and await pg.locator('#modal .grefs a').count() >= 2, '私房景點卡片有來源連結、可信度、加進哪一天')
+    await pg.evaluate("document.querySelector('#modal .addto button[data-d=\"2\"]').click()")
+    await pg.wait_for_timeout(700)
+    check(await pg.evaluate("__xlq.state.days[2].stops.some(s => s.s === 'g_lingshan')") is True, '可以把私房景點加進某一天')
+    await pg.evaluate("__xlq.state.days[2].stops = __xlq.state.days[2].stops.filter(s => s.s !== 'g_lingshan'); __xlq.setDay(-1)")
+    await pg.wait_for_timeout(1200)
+    check(await pg.locator('.mk.gem').count() == 0 and await pg.locator('#modal.open').count() == 0, '離開「私房」後星號圖釘收起來')
+
+    # ── v0.7 拍照指南：每天的光線時間、D5600、底片；「在 3D 裡看」會把時間調過去
+    await pg.evaluate("document.querySelector('#rail [data-x=photo]').click()")
+    await pg.wait_for_timeout(1500)
+    g = await pg.inner_text('#modal')
+    check(all(k in g for k in ['這趟每天的光線時間', 'Nikon D5600', '底片相機', '資料來源', '17:44']), '拍照指南有光線時間、D5600、底片相機與來源（1/29 日落 17:44）')
+    check(await pg.locator('#modal table.lt tr').count() == 7 and await pg.locator('#modal .srcs a').count() >= 20 and await pg.locator('#modal .rc').count() >= 10, '指南有 6 天的光線表、情境卡片與來源連結')
+    gb = await pg.evaluate("(() => { const r = document.querySelector('#card').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] })()")
+    check(gb[0] >= -1 and gb[1] >= -1 and gb[2] <= vw + 1 and gb[3] <= vh + 1, '拍照指南視窗完整在畫面內')
+    await shot('photo-guide')
+    await pg.evaluate("document.querySelector('#modal button[data-pl$=sunset]').click()")
+    await pg.wait_for_timeout(2600)
+    check(await pg.locator('#modal.open').count() == 0 and 17 < await pg.evaluate('__xlq.tod.h') < 17.9, '「在 3D 裡看」：關掉指南並把時間調到傍晚')
+    await shot('photo-preview')
+    await pg.evaluate('__xlq.setTime(10.5, 0)')
+    await pg.wait_for_timeout(400)
+
+    # ── v0.7 回憶：放一張自己的照片 → 景點上方出現拍立得、卡片裡排第一張；匯出備份再匯入，照片還在
+    await pg.evaluate("""(async () => { const c = document.createElement('canvas'); c.width = 640; c.height = 480; const g = c.getContext('2d'); g.fillStyle = '#2a8fbf'; g.fillRect(0, 0, 640, 480); g.fillStyle = '#ffd24a'; g.beginPath(); g.arc(320, 240, 120, 0, 7); g.fill();
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)); window.__n = await __xlq.addPhotos('vase', [new File([blob], 'test.jpg', { type: 'image/jpeg' })]); })()""")
+    await pg.wait_for_timeout(1200)
+    check(await pg.evaluate('__xlq.album.list.length') == 1 and await pg.evaluate('__xlq.stands.length') == 1, '加入一張自己的照片：相簿 1 張、地圖上 1 個拍立得立牌')
+    await pg.evaluate("__xlq.openModal('vase')")
+    await pg.wait_for_timeout(900)
+    check(await pg.locator('#modal .slide.own').count() == 1 and await pg.evaluate("document.querySelector('#modal .slide').classList.contains('own')") is True, '景點卡片把自己的照片排在最前面')
+    await shot('own-photo')
+    await pg.keyboard.press('Escape')
+    await pg.evaluate("document.querySelector('#btnMem').click()")
+    await pg.wait_for_timeout(900)
+    check(await pg.locator('#modal.open #card.guide').count() == 1 and '回憶' in await pg.inner_text('#modal'), '上方「回憶」打開相簿')
+    gb = await pg.evaluate("(() => { const r = document.querySelector('#card').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom] })()")
+    check(gb[0] >= -1 and gb[1] >= -1 and gb[2] <= vw + 1 and gb[3] <= vh + 1, '相簿視窗完整在畫面內')
+    await shot('album')
+    await pg.keyboard.press('Escape')
+    rt = await pg.evaluate("""(async () => { const blob = await __xlq.exportAlbum(), id = __xlq.album.list[0].id; await __xlq.toggleVisit('vase');
+      const size = blob.size; for (const p of [...__xlq.album.list]) await __xlq.dbDel(p.id); await __xlq.loadAlbum(); const gone = __xlq.album.list.length;
+      const n = await __xlq.importAlbum(new File([blob], 'b.zip')); await new Promise(r => setTimeout(r, 400)); return { size, gone, n, back: __xlq.album.list.length, same: __xlq.album.list[0] && __xlq.album.list[0].id === id, spot: __xlq.album.list[0] && __xlq.album.list[0].spot }; })()""")
+    check(rt['size'] > 2000 and rt['gone'] == 0 and rt['n'] == 1 and rt['back'] == 1 and rt['same'] and rt['spot'] == 'vase', f'匯出備份 → 刪掉 → 匯入：照片回來了（{rt}）')
+    # 回憶放映：開始後進入放映狀態，可以結束
+    await pg.evaluate("void __xlq.startMemories('vase')")
+    await pg.wait_for_timeout(4500)
+    check(await pg.evaluate('__xlq.mem.on') is True and await pg.evaluate('__xlq.state.cine') is True, '回憶放映播放中')
+    await shot('memories')
+    await pg.evaluate('__xlq.stopCine()')
+    await pg.wait_for_timeout(700)
+    check(await pg.evaluate('__xlq.mem.on') is False and await pg.evaluate('__xlq.state.cine') is False, '回憶放映可以結束')
+    await pg.evaluate("(async () => { for (const p of [...__xlq.album.list]) await __xlq.dbDel(p.id); if (__xlq.album.visited.vase) await __xlq.toggleVisit('vase'); await __xlq.loadAlbum(); })()")
+    await pg.wait_for_timeout(500)
+
+    # ── v0.7 多趟旅程：新增一趟 → 切過去是空行程 → 切回來原行程還在 → 刪掉
+    n0 = await pg.evaluate('__xlq.state.days.map(d => d.stops.length).join()')
+    tid = await pg.evaluate("(() => { const t = __xlq.newTrip('測試旅程', '2027-07-10', 3); return t && t.id; })()")
+    await pg.wait_for_timeout(1500)
+    check(bool(tid) and await pg.evaluate('__xlq.trip.id') == tid and await pg.evaluate('__xlq.state.days.length') == 3 and '測試旅程' in await pg.inner_text('#tripName'), '新增旅程並切換過去（3 天、空行程）')
+    check('7/10' in await pg.inner_text('#rail'), '左側日期換成新旅程的日期')
+    await shot('new-trip')
+    await pg.evaluate("__xlq.switchTrip('liuqiu-2027-01', true)")
+    await pg.wait_for_timeout(1500)
+    check(await pg.evaluate('__xlq.state.days.map(d => d.stops.length).join()') == n0, '切回原本的旅程，行程原封不動')
+    check(await pg.evaluate(f"__xlq.removeTrip('{tid}')") is True and await pg.evaluate(f"__xlq.listTrips().some(t => t.id === '{tid}')") is False, '可以刪除自己新增的旅程')
 
     # 電影導覽：開始後進入 cine 狀態，可以結束
     await pg.evaluate("document.querySelector('#btnCine').click()")
