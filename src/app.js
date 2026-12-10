@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { CONFIG, DAY_COLORS, SPOTS, ITINERARY } from './data.js';
+import { CONFIG, DAY_COLORS, SPOTS, ITINERARY, TURTLE_SPOTS, TURTLE_INFO, SNORKEL } from './data.js';
 import { GEO } from './geo.js';
 import { PHOTOS } from './photos.js';
 import { MapCamera } from './camera.js';
@@ -478,10 +478,16 @@ function rebuildModels() { shadowDirty = true;
     m.traverse(o => { if (o.userData.bob) animated.push({ type: 'bob', o, y: o.position.y, ph: hash(o.id, 3) * 6 }); }); }
   if (state.g3d) return;
   // 海龜：在常見出沒的淺海緩緩游動，偶爾浮上水面換氣
-  ['zhongao', 'vase', 'gebanwan', 'snorkel', 'beauty', 'houshi'].forEach((id, i) => { const s = spotById[id], c = s.raw.clone(); const gx = sdfAt(c.x + 2, c.z) - sdfAt(c.x - 2, c.z), gz = sdfAt(c.x, c.z + 2) - sdfAt(c.x, c.z - 2), l = Math.hypot(gx, gz) || 1;
-    for (let k = 0; k < 80 && sdfAt(c.x, c.z) > -7; k++) { c.x -= gx / l; c.z -= gz / l; }
-    const t = castAll(makeTurtle()); t.traverse(o => { o.castShadow = false; }); modelGroup.add(t); const ring = new THREE.Mesh(new THREE.RingGeometry(.86, 1, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.renderOrder = 4; modelGroup.add(ring);
-    animated.push({ type: 'turtle', o: t, ring, c, ph: i * 1.9, r: 4 + (i % 3) * 1.4 }); scaled.push({ o: t, k: 1.25, far: 170, min: .13 }); });
+  // 每個出沒點一群：很高 5 隻、高 4、中 3、其他 2（數量只是示意，等級與來源在 data.js 的 TURTLE_SPOTS）
+  const turtle0 = castAll(makeTurtle()); turtle0.traverse(o => { o.castShadow = false; }); const ringGeo = new THREE.RingGeometry(.86, 1, 40);
+  TURTLE_SPOTS.forEach((ts, i) => { const p0 = toLocal(ts.lat, ts.lon), c = new THREE.Vector3(p0.x, 0, p0.z); const gx = sdfAt(c.x + 2, c.z) - sdfAt(c.x - 2, c.z), gz = sdfAt(c.x, c.z + 2) - sdfAt(c.x, c.z - 2), l = Math.hypot(gx, gz) || 1;
+    for (let k = 0; k < 80 && sdfAt(c.x, c.z) > -12; k++) { c.x -= gx / l; c.z -= gz / l; }
+    ts.pos = c; const n = 1 + (TLV[ts.level] || 1);
+    for (let k = 0; k < n; k++) { const t = turtle0.clone(); t.userData = { fl: t.children.slice(-4) }; modelGroup.add(t); /* clone 共用幾何與材質；鰭是最後 4 個子物件 */ const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })); ring.rotation.x = -Math.PI / 2; ring.renderOrder = 4; modelGroup.add(ring);
+      const cc = c.clone(); cc.x += (hash(i, k) - .5) * 5; cc.z += (hash(k, i + 7) - .5) * 5;
+      animated.push({ type: 'turtle', o: t, ring, c: cc, ph: i * 1.9 + k * 2.6, r: 3 + ((i + k) % 3) * 1.3 }); scaled.push({ o: t, k: k ? 1.25 : 1.6, far: 170, min: .16 }); }
+    if (!ts.lab) { const el = document.createElement('button'); el.className = 'tk lv' + (TLV[ts.level] || 0); el.innerHTML = `${TURTLE_SVG}<b>${esc(ts.level ? '機率' + ts.level : '有出沒')}</b>`; el.title = `海龜出沒點：${ts.name}（遇見機率 ${ts.level || '資料不足'}）`; el.setAttribute('aria-label', el.title);
+      el.addEventListener('click', e => { e.stopPropagation(); openTurtleGuide(ts.id); }); const lab = new CSS2DObject(el); lab.center.set(.5, 1); lab.position.set(c.x, .5, c.z); scene.add(lab); ts.lab = lab; turtleLabels.push({ ts, el, lab, w: 0, h: 0 }); } });
   // 交通船：沿 OSM 的東琉線航線來回，船尾拖著航跡
   for (let i = 0; i < 2; i++) { const f = castAll(ferryBoat(9)), wake = new THREE.Mesh(new THREE.PlaneGeometry(5, 26, 1, 1), wakeMat); wake.rotation.x = -Math.PI / 2; wake.rotation.z = Math.PI / 2; wake.position.set(-15.5, .02, 0); wake.renderOrder = 2.5; f.add(wake);
     modelGroup.add(f); animated.push({ type: 'ferry', o: f, ph: i * .5 }); scaled.push({ o: f, k: 1.15, far: 320, min: .28 }); }
@@ -495,6 +501,8 @@ const ferryCurve = () => ferryCurve.c || (ferryCurve.c = new THREE.CatmullRomCur
  * 8. 標記（地圖圖釘＋名稱；擠在一起時自動收成小圓點）
  * ===================================================================== */
 const markerGroup = new THREE.Group(); scene.add(markerGroup); const markers = [];
+const TLV = { '很高': 4, '高': 3, '中': 2, '低': 1 }, turtleLabels = [];
+const TURTLE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="11.5" cy="12.5" rx="6.2" ry="4.8" fill="currentColor"/><circle cx="19.3" cy="11.2" r="2.2" fill="currentColor"/><path d="M7 8.8 4.4 6M7 16.2l-2.6 2.8M15 8.5l1.8-2.9M15 16.5l1.8 2.9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
 function rebuildMarkers() {
   markers.forEach(m => m.lab.removeFromParent()); markers.length = 0; markerGroup.clear();
   const info = new Map(), add = (di, d) => d.stops.forEach((st, i) => { if (!info.has(st.s)) info.set(st.s, []); info.get(st.s).push({ di, n: i + 1 }); });
@@ -517,6 +525,10 @@ function declutter() {
     _v.copy(m.lab.position).project(camera); if (_v.z > 1 || _v.z < -1) continue; const x = (_v.x * .5 + .5) * W, y = (-_v.y * .5 + .5) * H;
     const full = [x - m.w / 2 - 3, y - m.h - 2, x + m.w / 2 + 3, y + 2], mini = [x - 13, y - 34, x + 13, y + 2], hit = r => placed.some(p => r[0] < p[2] && r[2] > p[0] && r[1] < p[3] && r[3] > p[1]);
     const small = hit(full); m.el.classList.toggle('mini', small); m.el.classList.toggle('gone', small && m.prio < 50 && hit(mini)); placed.push(small ? mini : full); }
+  for (const m of turtleLabels) { if (!m.w) { m.el.classList.remove('mini'); m.w = m.el.offsetWidth; m.h = m.el.offsetHeight; if (!m.w) continue; }                    // 海龜機率標籤：讓位給景點圖釘，太遠或街景時不顯示
+    _v.copy(m.lab.position).project(camera); const x = (_v.x * .5 + .5) * W, y = (-_v.y * .5 + .5) * H, r = [x - m.w / 2 - 2, y - m.h - 2, x + m.w / 2 + 2, y + 2], hit = q => placed.some(p => q[0] < p[2] && q[2] > p[0] && q[1] < p[3] && q[3] > p[1]);
+    const off = _v.z > 1 || _v.z < -1 || street.on || state.g3d || cam.dist > 1500, small = !off && hit(r);               // 擠的時候縮成小圖示（墊在圖釘下面露出一角），只有太遠／街景時才藏起來
+    m.el.classList.toggle('mini', small); m.el.classList.toggle('gone', off); if (!off && !small) placed.push(r); }
 }
 
 /* =====================================================================
@@ -591,7 +603,8 @@ function renderPanel() {
     $('#legend').innerHTML = `<i style="background:${DAY_COLORS[state.active]}"></i>${esc(d.md)} 路線（箭頭＝前進方向）<br><i class="dash" style="color:${DAY_COLORS[state.active]}"></i>交通船航線<br><i class="dotl"></i>還沒排的候選景點`;
   }
   const used = usedAnywhere(), pool = SPOTS.filter(s => !s.mainland && !used.has(s.id));
-  $('#pool').innerHTML = pool.length ? pool.map(s => `<button class="chip" data-id="${s.id}">${esc(s.name)}</button>`).join('') : '<span class="tip">都排進去了</span>';
+  $('#pool').innerHTML = pool.length ? pool.map(s => { const par = s.partOf && SPOTS.find(q => q.id === s.partOf), on = par && state.days.some(d => d.stops.some(st => st.s === par.id));          // 其實在已排景點的範圍內 → 標出來，免得以為沒去到
+    return `<button class="chip${on ? ' part' : ''}" data-id="${s.id}">${esc(s.name)}${on ? `<small>在${esc(par.name.replace(/（.*?）/g, ''))}內</small>` : ''}</button>`; }).join('') : '<span class="tip">都排進去了</span>';
   $('#pool').querySelectorAll('.chip').forEach(b => b.onclick = () => selectSpot(b.dataset.id, true));
 }
 function refresh() { save(); renderPanel(); rebuildMarkers(); rebuildRoute(); }
@@ -625,22 +638,28 @@ function photoList(s) { const list = (PHOTOS[s.id] || []).map((p, i) => ({ ...p,
 function wireImg(img, s, p) { let tried = false; img.onerror = () => { if (!tried && p.remote) { tried = true; img.src = p.remote; } else { img.onerror = null; img.src = placeholder(s, p.i, '照片載入失敗'); } }; }
 function selectSpot(id, open) { const s = spotById[id]; if (!isOverview()) { const k = day().stops.findIndex(st => st.s === id); if (k >= 0) { state.cursor = k; renderPanel(); } }
   setHover(id); flyTo(s.pos, s.mainland ? 110 : 95, { phi: clamp(cam.phi, .75, 1.05) }); if (open) openModal(id); }
-function openModal(id) {
+function openModal(id) { $('#card').className = 'card';
   const s = spotById[id], ph = photoList(s), inDay = !isOverview() && day().stops.some(st => st.s === id), days = state.days.map((d, i) => d.stops.some(st => st.s === id) ? i : -1).filter(i => i >= 0);
   const gq = encodeURIComponent((s.mainland ? '東港 ' : '小琉球 ') + s.name.replace(/（.*?）/g, ''));
+  // 別名／包含的小景點／所屬景點：免得在別處看到另一個名字，以為是還沒去的點
+  const shortName = sp => sp.name.replace(/（.*?）/g, ''), parent = s.partOf ? SPOTS.find(q => q.id === s.partOf) : null, parentDays = parent ? state.days.map((d, i) => d.stops.some(st => st.s === parent.id) ? i : -1).filter(i => i >= 0) : [];
+  const kids = SPOTS.filter(q => q.partOf === s.id), inclAll = [...(s.incl || []), ...kids.map(shortName).flatMap(n => n.split('・'))].filter((v, i, a) => a.indexOf(v) === i);
+  const aka = (s.alias || inclAll.length || parent) ? `<dl class="aka">${s.alias ? `<div><dt>又稱</dt><dd>${s.alias.map(esc).join('、')}</dd></div>` : ''}${inclAll.length ? `<div><dt>範圍內還有</dt><dd>${inclAll.map(esc).join('、')}<small>（來這裡就一起看到了）</small></dd></div>` : ''}${parent ? `<div><dt>位置</dt><dd>在「${esc(shortName(parent))}」的範圍內，是同一段海岸</dd></div>` : ''}</dl>` : '';
+  const tsp = TURTLE_SPOTS.find(t => t.spot === id);
   $('#card').innerHTML = `<div class="car"><button class="close" id="mClose" aria-label="關閉">×</button>
     <div class="slides" id="slides">${ph.map(p => `<div class="slide"><img ${p.i ? 'loading="lazy"' : ''} alt="${esc(p.caption)}" src="${esc(p.src)}" data-i="${p.i}"><div class="cap">${esc(p.caption)}${p.credit ? `<small>${esc(p.credit)}</small>` : ''}</div></div>`).join('')}</div>
     ${ph.length > 1 ? `<button class="navb p" id="pv" aria-label="上一張">‹</button><button class="navb nx" id="nx" aria-label="下一張">›</button><div class="count" id="count">1 / ${ph.length}</div>` : ''}</div>
     ${ph.length > 1 ? `<div class="thumbs" id="thumbs">${ph.map(p => `<button class="${p.i ? '' : 'on'}" data-i="${p.i}" aria-label="第 ${p.i + 1} 張"><img loading="lazy" alt="" src="${esc(p.src)}"></button>`).join('')}</div>` : ''}
-    <div class="cb"><h2>${esc(s.name)}</h2>
-    <div class="tags">${days.map(i => `<span style="background:${DAY_COLORS[i]};color:#fff">${esc(state.days[i].md)}</span>`).join('')}${s.mainland ? '<span class="c">東港・本島</span>' : ''}${!days.length ? '<span class="c">還沒排進行程</span>' : ''}${(s.tags || []).map(t => `<span>${esc(t)}</span>`).join('')}</div>
+    <div class="cb"><h2>${esc(s.name)}</h2>${aka}
+    <div class="tags">${days.map(i => `<span style="background:${DAY_COLORS[i]};color:#fff">${esc(state.days[i].md)}</span>`).join('')}${s.mainland ? '<span class="c">東港・本島</span>' : ''}${!days.length ? (parentDays.length ? `<span class="c">在「${esc(shortName(parent))}」範圍內，${parentDays.map(i => esc(state.days[i].md)).join('、')} 會到</span>` : '<span class="c">還沒排進行程</span>') : ''}${(s.tags || []).map(t => `<span>${esc(t)}</span>`).join('')}</div>
     <p class="intro">${esc(s.intro)}</p>
     <div class="grid"><div><b>建議停留</b>${esc(s.stay)}</div><div><b>最佳時段</b>${esc(s.best)}</div><div class="w"><b>潮汐／注意事項</b>${esc(s.tide)}</div><div class="w"><b>交通貼士</b>${esc(s.transport)}</div></div>
-    <div class="acts"><button class="pri" id="mNext">${isOverview() ? '先選一天再加入' : (inDay ? '設為下一站' : '加入今天（下一站）')}</button><button id="mFocus">在 3D 地圖上聚焦</button>
+    ${tsp ? `<div class="tsp"><span class="lvc lv${TLV[tsp.level] || 0}">${TURTLE_SVG}海龜遇見機率：${esc(tsp.level || '資料不足')}</span><span>${esc(tsp.how || '')}</span></div>` : ''}
+    <div class="acts">${tsp || ['snorkel', 'subboat'].includes(id) ? '<button id="mTurtle">海龜與浮潛指南</button>' : ''}<button class="pri" id="mNext">${isOverview() ? '先選一天再加入' : (inDay ? '設為下一站' : '加入今天（下一站）')}</button><button id="mFocus">在 3D 地圖上聚焦</button>
       <a href="https://www.google.com/maps/search/?api=1&query=${gq}" target="_blank" rel="noopener">Google 地圖</a><a href="https://www.google.com/search?tbm=isch&q=${gq}" target="_blank" rel="noopener">更多照片</a></div>
     <div class="coord">座標（${s.approx ? '估計' : esc(SRC_NAME[s.src] || '')}）${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}${ph.some(p => p.page) ? '・照片來自 Wikimedia Commons，點開大圖可看作者與授權' : ''}</div></div>`;
   $('#modal').classList.add('open'); $('#mClose').onclick = closeModal; $('#mNext').onclick = () => { setNext(id); if (!isOverview()) closeModal(); };
-  $('#mFocus').onclick = () => { closeModal(); flyTo(s.pos, 42, { phi: 1.08 }); };
+  $('#mFocus').onclick = () => { closeModal(); flyTo(s.pos, 42, { phi: 1.08 }); }; if ($('#mTurtle')) $('#mTurtle').onclick = () => openTurtleGuide(tsp?.id);
   const sl = $('#slides'); sl.scrollLeft = 0;
   sl.querySelectorAll('img').forEach(img => { wireImg(img, s, ph[+img.dataset.i]); img.onclick = () => openLightbox(s, ph, +img.dataset.i); });
   if (ph.length > 1) { const go = i => sl.scrollTo({ left: clamp(i, 0, ph.length - 1) * sl.clientWidth, behavior: 'smooth' }), cur = () => Math.round(sl.scrollLeft / sl.clientWidth);
@@ -648,6 +667,29 @@ function openModal(id) {
     sl.onscroll = () => { const i = cur(); $('#count').textContent = `${i + 1} / ${ph.length}`; th.querySelectorAll('button').forEach((b, k) => { b.classList.toggle('on', k === i); if (k === i) b.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }); }; }
 }
 function closeModal() { $('#modal').classList.remove('open'); }
+/* 海龜與浮潛指南：出沒點＋遇見機率、評價好的浮潛業者、報名時間、規定、資料來源（內容都在 data.js，附來源與查詢日期） */
+function openTurtleGuide(focus) { const card = $('#card'), lvc = l => `<span class="lvc lv${TLV[l] || 0}">${esc(l || '資料不足')}</span>`, link = u => `<a href="${esc(u)}" target="_blank" rel="noopener">`;
+  const srcRef = (arr, list) => (arr || []).map(i => list[i] ? `${link(list[i].u)}[${i + 1}]</a>` : '').join('');
+  const pts = arr => `<ul class="pts">${arr.map(x => `<li>${esc(x.t ?? x)} ${srcRef(x.src, TURTLE_INFO.sources)}</li>`).join('')}</ul>`;
+  if (state.cine) stopCine(); closeGoogleStreet(); card.className = 'card guide';
+  card.innerHTML = `<div class="gh"><h2>${TURTLE_SVG}海龜與浮潛</h2><button class="close" id="mClose" aria-label="關閉">×</button></div><div class="cb">
+    <p class="intro">${esc(TURTLE_INFO.intro)}</p>
+    <h3>海龜出沒點與遇見機率</h3><p class="tip">${esc(TURTLE_INFO.levelNote)}</p>
+    <ul class="tlist">${TURTLE_SPOTS.map(ts => `<li data-id="${esc(ts.id)}"${ts.id === focus ? ' class="on"' : ''}><div class="r"><button class="go" data-id="${esc(ts.id)}" title="在地圖上看">${esc(ts.name)}</button>${lvc(ts.level)}<span class="how">${esc(ts.how || '')}</span></div><p>${esc(ts.note || '')} ${srcRef(ts.src, TURTLE_INFO.sources)}</p></li>`).join('')}</ul>
+    ${TURTLE_INFO.season?.length ? `<h3>這趟（一月底）要知道的</h3>${pts(TURTLE_INFO.season)}` : ''}
+    ${TURTLE_INFO.facts?.length ? `<h3>有多少海龜</h3>${pts(TURTLE_INFO.facts)}` : ''}
+    <h3>浮潛業者（網路評價，${esc(SNORKEL.checked)} 查詢）</h3><p class="tip">${esc(SNORKEL.note)}</p>
+    <div class="shops">${SNORKEL.shops.map(sh => `<div class="shop"><div class="r"><b>${esc(sh.name)}</b>${sh.rating ? `<span class="rate">${esc(sh.rating)}</span>` : ''}</div>
+      <dl>${[['位置', sh.area], ['費用', sh.price], ['時間', sh.time], ['包含', sh.incl], ['報名', sh.book], ['備註', sh.note]].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      ${sh.url ? `${link(sh.url)}官方／訂位頁 ↗</a>` : ''}</div>`).join('')}</div>
+    <h3>報名時間與注意事項</h3>${pts(SNORKEL.booking)}
+    <h3>看海龜的規定</h3>${pts(TURTLE_INFO.rules)}
+    <h3>資料來源</h3><ol class="srcs">${TURTLE_INFO.sources.map(x => `<li>${link(x.u)}${esc(x.t)}</a></li>`).join('')}</ol>
+    ${SNORKEL.sources?.length ? `<p class="tip">浮潛業者資料：${SNORKEL.sources.map(x => `${link(x.u)}${esc(x.t)}</a>`).join('、')}</p>` : ''}</div>`;
+  $('#modal').classList.add('open'); $('#mClose').onclick = closeModal;
+  card.querySelectorAll('.go').forEach(b => b.onclick = () => { const ts = TURTLE_SPOTS.find(t => t.id === b.dataset.id); closeModal(); if (ts?.pos) flyTo({ x: ts.pos.x, z: ts.pos.z }, 55, { phi: 1.0, dur: 1.4 }); });
+  card.scrollTop = 0; if (focus) card.querySelector('li.on')?.scrollIntoView({ block: 'center' }); }
+$('#btnTurtle').onclick = () => openTurtleGuide();
 const lb = { s: null, list: [], i: 0 };
 function openLightbox(s, list, i) { Object.assign(lb, { s, list, i }); showLightbox(); $('#lb').classList.add('open'); }
 function showLightbox() { const p = lb.list[lb.i], img = $('#lbImg'); wireImg(img, lb.s, p); img.src = p.src;
@@ -659,7 +701,7 @@ $('#lbPrev').onclick = e => { e.stopPropagation(); lbStep(-1); }; $('#lbNext').o
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 $('#lbClose').onclick = () => $('#lb').classList.remove('open'); $('#lb').addEventListener('click', e => { if (e.target.id === 'lb') $('#lb').classList.remove('open'); });
 addEventListener('keydown', e => { const lbOpen = $('#lb').classList.contains('open');
-  if (e.key === 'Escape') { if (placing) setPlacing(false); if (state.cine) stopCine(); else if (street.on && !lbOpen && !$('#modal').classList.contains('open')) exitStreet(); else if (lbOpen) $('#lb').classList.remove('open'); else closeModal(); }
+  if (e.key === 'Escape') { if (placing) setPlacing(false); if (gsv.on) return closeGoogleStreet(); if (state.cine) stopCine(); else if (street.on && !lbOpen && !$('#modal').classList.contains('open')) exitStreet(); else if (lbOpen) $('#lb').classList.remove('open'); else closeModal(); }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const d = e.key === 'ArrowLeft' ? -1 : 1; if (lbOpen) lbStep(d); else if ($('#modal').classList.contains('open')) { const sl = $('#slides'); sl && sl.scrollBy({ left: d * sl.clientWidth, behavior: 'smooth' }); } } });
 
 /* =====================================================================
@@ -780,7 +822,7 @@ function streetUI() { let best = null, bd = 45 * 45; for (const sp of SPOTS) { c
   $('#stWhere').textContent = best ? best.name.replace(/（.*?）/g, '') + ' 附近' : inRect(DG_RECT, street.x, street.z) ? '東港街道' : '小琉球街道';
   const ll = toLatLon(street.x, street.z), hd = ((-street.yaw * 180 / Math.PI) % 360 + 360) % 360;          // Google 官方的 Maps URL（不需要金鑰）
   $('#stG').href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}&heading=${hd.toFixed(0)}`; }
-function enterStreet(x, z, yaw) { const n = streetNode(x, z); if (n < 0 || Math.hypot(RG.x[n] - x, RG.z[n] - z) > 60) { toast('這附近沒有道路。請把小人放在小琉球或東港的路上'); return false; }
+function enterStreet(x, z, yaw) { closeGoogleStreet(); const n = streetNode(x, z); if (n < 0 || Math.hypot(RG.x[n] - x, RG.z[n] - z) > 60) { toast('這附近沒有道路。請把小人放在小琉球或東港的路上'); return false; }
   if (state.cine) stopCine(); setPlacing(false); closeModal(); const tx = RG.x[n], tz = RG.z[n], go = () => {
     Object.assign(street, { on: true, x: tx, z: tz, y: Math.max(heightAt(tx, tz), 0) + EYE, yaw: yaw ?? cam.theta, pitch: -.04, node: n }); cam.enabled = false; cam.vel.set(0, 0, 0); cam.zoomGoal = null; cam.spin = 0;
     if (!roadMesh) buildRoadMesh(); roadMesh.visible = true; camera.fov = FOV_STREET; camera.updateProjectionMatrix(); document.body.classList.add('street'); shadowDirty = true; declutter.dirty = true; streetUI();
@@ -800,8 +842,26 @@ function streetForward(dir = 1) { const fx = -Math.sin(street.yaw) * dir, fz = -
   if (path.length) streetMove(path); else toast('這個方向沒有路，轉個方向再試'); }
 function streetClick(cx, cy) { const p = groundAt(cx, cy); if (!p) return; const d = Math.hypot(p.x - street.x, p.z - street.z); if (d > 60) { toast('太遠了，點近一點的路面'); return; }
   if (heightAt(p.x, p.z) < .05 && !(inRect(DG_RECT, p.x, p.z) && maskAt(p.x, p.z) > .5)) { toast('那裡是海，走不過去'); return; } streetMove([[p.x, p.z]]); }
-function setPlacing(on) { placing = on; document.body.classList.toggle('placing', on); $('#peg').classList.toggle('on', on); if (on) toast('點一下地圖上想看街景的位置（再按一次小人取消）'); }
-function dropPeg(cx, cy) { const p = groundAt(cx, cy); setPlacing(false); if (!p) { toast('請把小人放在地面上'); return; } enterStreet(p.x, p.z); }
+function setPlacing(on) { placing = on; document.body.classList.toggle('placing', on); $('#peg').classList.toggle('on', on); if (on) toast(lsGet(LS_SIM) ? '點一下地圖上想看街景的位置（再按一次小人取消）' : '點一下地圖上的路，直接看 Google 街景（再按一次小人取消）'); }
+function dropPeg(cx, cy) { const p = groundAt(cx, cy); setPlacing(false); if (!p) { toast('請把小人放在地面上'); return; } if (lsGet(LS_SIM)) enterStreet(p.x, p.z); else openGoogleStreet(p.x, p.z); }
+/* 丟小人 → 直接看 Google 街景（真實照片）。只走 Google 官方管道：
+ *   有金鑰且勾選嵌入 → Maps Embed API 的 streetview 模式，嵌在頁面裡（#gsv.embed）
+ *   其他情況         → 官方 Maps URL（不需金鑰）開新分頁；被瀏覽器擋掉時留一張卡片讓使用者自己點 */
+const LS_SIM = 'xlq3d-street-sim', LS_EMBED = 'xlq3d-street-embed', lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }, lsSet = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} };
+const gsv = { on: false, x: 0, z: 0, t: 0 };
+const nearName = (x, z) => { let best = null, bd = 45 * 45; for (const sp of SPOTS) { const d = (sp.pos.x - x) ** 2 + (sp.pos.z - z) ** 2; if (d < bd) { bd = d; best = sp; } } return best ? best.name.replace(/（.*?）/g, '') + ' 附近' : inRect(DG_RECT, x, z) ? '東港街道' : '小琉球街道'; };
+function openGoogleStreet(x, z, opt = {}) { const n = streetNode(x, z); if (n < 0 || Math.hypot(RG.x[n] - x, RG.z[n] - z) > 60) { toast('這附近沒有道路。請把小人放在小琉球或東港的路上'); return false; }
+  if (state.cine) stopCine(); if (street.on) exitStreet(true); const tx = RG.x[n], tz = RG.z[n], ll = toLatLon(tx, tz), hd = Math.round(((-cam.theta * 180 / Math.PI) % 360 + 360) % 360), key = opt.key ?? getKey(), embed = !!key && (opt.embed ?? lsGet(LS_EMBED) !== '0');
+  const url = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}&heading=${hd}`, el = $('#gsv'), fr = $('#gsvFrame');
+  Object.assign(gsv, { on: true, x: tx, z: tz }); clearTimeout(gsv.t); $('#gsvOpen').href = url; $('#gsvWhere').textContent = nearName(tx, tz); el.classList.toggle('embed', embed); el.classList.add('open'); document.body.classList.toggle('gsv', embed);
+  if (embed) { fr.src = `https://www.google.com/maps/embed/v1/streetview?key=${encodeURIComponent(key)}&location=${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}&heading=${hd}&pitch=0&fov=90&language=zh-TW&region=TW`;
+    $('#gsvMsg').textContent = '畫面空白或出現錯誤訊息？金鑰要啟用 Maps Embed API，或按右邊改開新分頁'; $('#gsvOpen').textContent = '新分頁開啟 ↗'; }
+  else { fr.removeAttribute('src'); let w = null; try { w = window.open(url, '_blank'); if (w) w.opener = null; } catch (e) {}
+    $('#gsvMsg').textContent = w ? '已在新分頁開啟 Google 街景' : '瀏覽器擋住了新分頁，請按右邊的按鈕開啟'; $('#gsvOpen').textContent = w ? '再開一次 ↗' : '開啟 Google 街景 ↗'; if (w) gsv.t = setTimeout(closeGoogleStreet, 15000); }
+  return true; }
+function closeGoogleStreet() { if (!gsv.on) return; gsv.on = false; clearTimeout(gsv.t); $('#gsv').classList.remove('open', 'embed'); document.body.classList.remove('gsv'); $('#gsvFrame').removeAttribute('src'); }
+$('#gsvX').onclick = closeGoogleStreet; $('#gsv3d').onclick = () => { const { x, z } = gsv; closeGoogleStreet(); enterStreet(x, z); }; $('#gsvOpen').addEventListener('click', () => { if (!$('#gsv').classList.contains('embed')) { clearTimeout(gsv.t); gsv.t = setTimeout(closeGoogleStreet, 4000); } });
+$('#chkSim').checked = !!lsGet(LS_SIM); $('#chkSim').onchange = e => lsSet(LS_SIM, e.target.checked ? '1' : ''); $('#chkEmbed').checked = lsGet(LS_EMBED) !== '0'; $('#chkEmbed').onchange = e => lsSet(LS_EMBED, e.target.checked ? '' : '0');
 { const peg = $('#peg'), ghost = $('#pegGhost'); let d = null;
   peg.addEventListener('pointerdown', e => { e.preventDefault(); peg.setPointerCapture(e.pointerId); d = { x: e.clientX, y: e.clientY, moved: false }; });
   peg.addEventListener('pointermove', e => { if (!d) return; if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) { d.moved = true; setPlacing(false); document.body.classList.add('pegdrag'); }
@@ -915,5 +975,5 @@ async function init() {
   loadImagery().then(ok => { if (!ok) toast('連不到衛星圖磚，目前顯示內建的向量地圖（道路與地形仍是真實資料）'); else { let on = false; try { on = !!localStorage.getItem(LS_G3D) && !!getKey(); } catch (e) {} if (on) { $('#chkG3d').checked = true; setG3D(true); } } });
   if (!localStorage.getItem('xlq3d-hint')) { setTimeout(() => toast(TOUCH ? '單指拖曳移動・雙指縮放／旋轉・右下角 ⟲ ⟳ 也能轉' : '左鍵拖曳移動・滾輪縮放・右鍵拖曳或右下角 ⟲ ⟳ 旋轉'), 3800); try { localStorage.setItem('xlq3d-hint', '1'); } catch (e) {} }
 }
-window.__xlq = { state, SPOTS, segment, cam, P, animated, renderer, scene, water, get treeMesh() { return treeMesh; }, get buildingMesh() { return buildingMesh; }, get post() { return !!composer; }, get perf() { return { fps: Math.round(fpsNow), post: !!composer, treeLod, pixelRatio }; }, set post(v) { if (!v) composer = null; }, toLocal, openModal, setDay, flyTo, startCine, stopCine, street, enterStreet, exitStreet, streetForward, get rider() { return rider; }, riderObj, get ready() { return ready; }, get g3d() { return g3d; } };
+window.__xlq = { state, SPOTS, segment, cam, P, animated, renderer, scene, water, get treeMesh() { return treeMesh; }, get buildingMesh() { return buildingMesh; }, get post() { return !!composer; }, get perf() { return { fps: Math.round(fpsNow), post: !!composer, treeLod, pixelRatio }; }, set post(v) { if (!v) composer = null; }, toLocal, openModal, setDay, flyTo, startCine, stopCine, TURTLE_SPOTS, openTurtleGuide, street, enterStreet, exitStreet, streetForward, gsv, openGoogleStreet, closeGoogleStreet, get rider() { return rider; }, riderObj, get ready() { return ready; }, get g3d() { return g3d; } };
 init().catch(err => { console.error(err); const m = $('#loadMsg'); if (m) m.textContent = '載入失敗：' + err.message + '（請用 http:// 開啟，不能直接點兩下開檔案）'; });

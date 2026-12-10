@@ -31,7 +31,7 @@ python tools/serve.py              # 或 npm run dev → http://localhost:8080
 ```
 index.html            頁面骨架（rail、topbar、設定面板、行程面板、HUD、modal、燈箱、電影模式黑邊）
 src/styles.css        全部樣式（響應式斷點見下方「響應式版面」）
-src/data.js           ★ 資料層：CONFIG、DAY_COLORS、SPOTS、ITINERARY
+src/data.js           ★ 資料層：CONFIG、DAY_COLORS、SPOTS、ITINERARY、TURTLE_SPOTS／TURTLE_INFO（海龜出沒點）、SNORKEL（浮潛業者）
 src/geo.js            ★ 自動產生（tools/bake_geo.py）：OSM 海岸線／道路／建築／綠地／航線，單位公尺
 src/photos.js         ★ 自動產生（tools/fetch_photos.py）：每個景點的照片清單與授權
 src/camera.js         地圖式攝影機 MapCamera（抓地平移、游標為中心縮放、右鍵／Alt＋拖曳／雙指旋轉與俯仰、Q／E 鍵、`spin` 持續旋轉、慣性）
@@ -61,15 +61,15 @@ tools/cache/          bake_geo.py 的下載快取（已 gitignore）
 | 4-6 | 衛星影像 | Esri 圖磚（或 Google 官方 2D tiles session）直接畫進各圖塊的 canvas，先低解析再高解析 |
 | 5 | 道路網與路徑 | `GEO.roads` 接成圖、每 15 m 加密、Dijkstra＋binary heap；`segment()` 自動判斷島內／東港／交通船航線 |
 | 6 | 路線 | 貼地緞帶（螢幕固定寬度、深色描邊、指向前進方向的流動箭頭、渡輪虛線；總覽時每天錯開車道）。`buildRider()`／`updateRider()`：單日時一台機車沿當天路線跑，過海那段換成交通船；速度跟鏡頭遠近走（拉近 ≈ 真實車速） |
-| 7 | 模型 | `rebuildModels()`；`scaled[]`（遠看放大成圖示、近看接近真實比例）、`animated[]`（燈塔光束、海龜、交通船） |
+| 7 | 模型 | `rebuildModels()`；`scaled[]`（遠看放大成圖示、近看接近真實比例）、`animated[]`（燈塔光束、海龜、交通船）。海龜：`TURTLE_SPOTS` 每個點一群（很高 5 隻、高 4、其他 2；`makeTurtle()` 做一隻再 clone），外加 `.tk` 機率標籤（擠的時候縮成小圖示） |
 | 8 | 標記 | CSS 圖釘＋螢幕空間碰撞避讓（`.mini`／`.gone`） |
 | 9 | 攝影機 | `cam`（MapCamera）、`flyTo()`、`flyToPoints()`（依鏡頭方向量範圍，避開側欄／底部抽屜，避讓量直接量 DOM）。右下角 `#rotL`／`#rotR`（點一下 45°、按住持續轉）、`#compass`（拖曳旋轉、點一下回正北） |
 | 10 | UI | rail、面板（總覽卡片／單日清單＋拖曳排序）、候選景點、`setNext()`、`optimize()` |
-| 11 | 詳情視窗 | `photoList()`（`PHOTOS`）、本機檔失敗 → `remote` → placeholder；輪播、縮圖列、燈箱 |
+| 11 | 詳情視窗 | `photoList()`（`PHOTOS`）、本機檔失敗 → `remote` → placeholder；輪播、縮圖列、燈箱；別名／範圍內小景點／海龜遇見機率。`openTurtleGuide(focusId)`：「海龜與浮潛」指南（出沒點與機率、一月注意事項、浮潛業者、報名時間、規定、來源），由上方 `#btnTurtle`、海龜標籤、景點卡片開啟 |
 | 12 | 點擊／懸停 | 用螢幕距離挑最近的景點 |
 | 13 | 設定 | Google 金鑰（選用）、Google 3D 實景（實驗性）、`updateAttr()` 出處標示 |
 | 14 | 電影模式 | `startCine()`／`stopCine()` |
-| 14b | 街景模式 | 把 `#peg` 小人拖到地圖上（或點小人再點地圖）→ `enterStreet(x,z)` 吸附到最近的道路節點，第一人稱（`street = { on, x, y, z, yaw, pitch }`，視角 62°）；拖曳環顧、點路面或 `streetForward()` 沿道路圖前進；`buildRoadMesh()` 第一次進街景時把所有道路鋪成柏油路面；`#stG` 連到**官方 Google Maps URL** 的街景（不需金鑰、開新分頁）；`exitStreet()` |
+| 14b | 街景 | 把 `#peg` 小人拖到地圖上（或點小人再點地圖）→ `dropPeg()`：預設 `openGoogleStreet(x,z)` 直接開 **Google 街景**（沒金鑰 = 官方 Maps URL 開新分頁並留一張 `#gsv` 卡片；有金鑰且勾選嵌入 = Maps Embed API 的 iframe，`#gsv.embed`）；設定裡勾「改用 3D 模擬街景」（localStorage `xlq3d-street-sim`）才走 `enterStreet(x,z)`：吸附到最近的道路節點，第一人稱（`street = { on, x, y, z, yaw, pitch }`，視角 62°）；拖曳環顧、點路面或 `streetForward()` 沿道路圖前進；`buildRoadMesh()` 第一次進街景時把所有道路鋪成柏油路面；`#stG` 連到**官方 Google Maps URL** 的街景（不需金鑰、開新分頁）；`exitStreet()` |
 | 15 | 後製 | EffectComposer：清除壞像素 → Bloom → Output → 調色／暗角／顆粒；手機不開 |
 | 16 | 啟動／迴圈 | 陰影只在鏡頭移動夠遠時重算（`shadowDirty`）；效能保護：每 2.5 秒量實際 fps，連續兩次 < 27 就降一級（關後製 → 樹減半 → 降解析度）。`window.__xlq` 是除錯掛勾（測試會用）：`state, SPOTS, cam, P, animated, renderer, scene, perf, post, toLocal, openModal, setDay, flyTo, startCine, stopCine, street, enterStreet, exitStreet, streetForward, rider, riderObj, ready` |
 
@@ -87,14 +87,19 @@ HUD（右下）由下往上排：旋轉 → 縮放 → 街景小人 → 看整�
 
 ```js
 // src/data.js
-SPOT = { id, name, lat, lon, src:'dbnsa'|'wikidata'|'osm'|'est', approx?, model, water?, mainland?, candidate?, tags[],
+SPOT = { id, name, alias?[], incl?[], partOf?:spotId, lat, lon, src:'dbnsa'|'wikidata'|'osm'|'est', approx?, model, water?, mainland?, candidate?, tags[],
          intro, stay, best, tide, transport }
 DAY  = { md:'1/30', wd:'週六', title, stops:[{ s:spotId, t:'時間字串', n:'備註' }] }
+// 海龜與浮潛（2026-12-10 整理；每一條都要有來源，查不到就寫查不到，不能編數字）
+TURTLE_SPOTS = [{ id, name, lat, lon, spot:spotId, level?:'很高'|'高'|'中'|'低', how, note, src:[TURTLE_INFO.sources 的索引] }]   // 沒有 level = 資料不足
+TURTLE_INFO  = { intro, levelNote, facts[], season[], rules[], sources:[{ t, u }] }      // facts／season／rules 的項目是 { t, src[] }
+SNORKEL      = { checked:'查詢日期', note, shops:[{ name, rating, area, price, time, incl, book, url?, note }], booking:[{ t }], sources[] }
 // src/photos.js（自動產生）
 PHOTOS = { spotId: [{ src:'assets/photos/…', remote:'https://upload.wikimedia.org/…', caption, author, license, page, w, h }] }
 // src/geo.js（自動產生，座標是相對 ORIGIN 的公尺：x 東、z 南）
 GEO = { island:{half,raster}, donggang:{bbox,raster}, region:{bbox,raster}, coast, roads[4 級], dgRoads, buildings, green, sand, water, dgWater, dgGreen, ferry }
 ```
+- `alias` = 同一個地方的其他叫法；`incl` = 範圍內還包含的小景點；`partOf` = 其實在另一個景點的範圍內（例：紅番石・觀音石 ⊂ 厚石裙礁）。景點卡片與候選清單會顯示，免得使用者以為有沒去到的點。只寫查證過的（見 research-notes）。
 - `src:'est'`／`approx:true` = 座標是估計值，UI 會標「估計」。來源見 `docs/research-notes.md`。
 - `mainland:true` 的景點在東港（真實位置，不再是縮圖平台）。
 - `water:true` 的模型放在原始座標（可在海上），標記則被推回陸地。
@@ -113,7 +118,8 @@ python tools/fetch_photos.py    # 依程式內的 CURATED 清單從 Commons 下�
 3. **所有外部載入都要有失敗退回**：衛星影像載不到 → 內建向量地圖；本機照片 → Commons 原圖 → placeholder；後製載不到 → 直接算圖。不要讓頁面因此壞掉。
 4. 介面文字用繁體中文（台灣）。不要用簡體或中國用語。
 5. 座標若要改，請附來源（優先順序：大鵬灣國家風景區官網 dbnsa.gov.tw → Wikipedia／Wikidata／Commons → OpenStreetMap → 其他），並更新 `src` 欄位與 research-notes。
-6. 行程內容是使用者自己的決定（時間、順序、店家），不要擅自改；有問題請在 UI 或文件提醒。
+6. 行程內容是使用者自己的決定（時間、順序、店家），不要擅自改；有問題請在 UI 或文件提醒。浮潛業者同理：只列有來源的資料與查詢日期，不替使用者挑店。
+8. 海龜機率、業者評分、報名規則這類資訊**一定要有來源**（`TURTLE_INFO.sources`／`SNORKEL.sources`），沒有公開數據就寫「資料不足／查不到」，不要自己估百分比。
 7. OSM 資料是 ODbL：畫面要標「© OpenStreetMap contributors」。
 
 ## 5. 測試
@@ -131,6 +137,9 @@ python tools/smoke_test.py --dist     # 測單檔版
 shader 的坑：負數丟進 `pow()`、顏色出現負值，都會變成 NaN → 後製的 Bloom 會把它擴散成整片黑。寫 shader 時底數一律 `max(…, 0.0)`。
 
 ## 6. 已知問題（詳見 docs/roadmap.md）
+
+- 海龜「遇見機率」只是定性等級（查不到各地點的公開機率數據）；浮潛業者評分是 2026-12-10 的快照，出發前應再查一次（合法業者名單上有兩家的保險期限在出發前到期或已過期）。
+- 這趟（1/29–2/3）在潮間帶封閉休養期（12/1–3/31）內：杉福、肚仔坪等候選景點的卡片已加警語，行程本身沒動。
 
 - 街景是「站在這個 3D 世界裡看」，不是真實照片：地面是衛星影像（近看會糊）、建築是白模。要看真實街景請按街景列的「Google 街景 ↗」（官方連結，開新分頁；小琉球部分小路 Google 沒有街景）。
 - 街景的路面寬度是依 OSM 道路等級猜的（8／6／4.2／2.2 m），路口沒有做接合。

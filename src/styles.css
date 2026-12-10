@@ -78,6 +78,8 @@ body.pc #openPanel{display:block}
 .sec{font-size:12px;color:var(--muted);margin:16px 4px 8px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{font-size:12px;padding:7px 10px;border-radius:999px;background:rgba(54,197,201,.14);border:1px solid rgba(54,197,201,.35);min-height:32px}
+.chip.part{background:rgba(255,255,255,.07);border-color:var(--line);color:var(--muted)}
+.chip small{margin-left:6px;font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(255,195,77,.22);color:#ffd98a}
 .tip{font-size:12px;color:var(--muted);margin:10px 4px 0;line-height:1.55}
 /* ---------- 3D 標籤：圖釘＋名稱；擠的時候（.mini）只剩圓點 ---------- */
 .mk{display:flex;flex-direction:column;align-items:center;pointer-events:auto;cursor:pointer;filter:drop-shadow(0 3px 6px rgba(0,0,0,.45));transition:opacity .25s}
@@ -96,6 +98,53 @@ body.pc #openPanel{display:block}
 .mk:hover .t,.mk.hl .t{display:inline}
 .mk.hl{z-index:5!important;opacity:1}
 body.cine .mk:not(.hl){opacity:0;pointer-events:none}
+/* ---------- 海龜出沒點：機率標籤、指南視窗 ---------- */
+.tk{display:flex;align-items:center;gap:3px;padding:2px 8px 2px 4px;border-radius:999px;font-size:11px;font-weight:700;color:#06283a;background:#7fe3d2;border:1.5px solid rgba(255,255,255,.9);pointer-events:auto;cursor:pointer;filter:drop-shadow(0 2px 5px rgba(0,0,0,.45));transition:opacity .25s,transform .18s;white-space:nowrap}
+.tk svg{width:16px;height:16px}
+.tk:hover{transform:scale(1.12)}
+.tk.mini{padding:2px;gap:0}
+.tk.mini b{display:none}
+.tk.gone{opacity:0;pointer-events:none}
+.tk.lv4,.lvc.lv4{background:#3ddc97;color:#053322}
+.tk.lv3,.lvc.lv3{background:#8fe36b;color:#17330a}
+.tk.lv2,.lvc.lv2{background:#ffd166;color:#3d2c00}
+.tk.lv1,.lvc.lv1{background:#ffb199;color:#4a1505}
+.tk.lv0,.lvc.lv0{background:#c9d6e2;color:#1c2a38}
+body.cine .tk,body.street .tk{opacity:0;pointer-events:none}
+.lvc{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap}
+.lvc svg{width:15px;height:15px}
+.tsp{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;font-size:13px;color:#dbe6f0}
+.tb.turtle{display:flex;align-items:center;gap:5px}
+.tb.turtle svg{width:18px;height:18px;color:#7fe3d2}
+.card.guide{width:min(720px,100%)}
+.guide .gh{position:sticky;top:0;z-index:3;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px 10px 18px;background:rgba(10,34,60,.96);border-bottom:1px solid var(--line);border-radius:22px 22px 0 0}
+.guide .gh h2{display:flex;align-items:center;gap:8px;font-size:19px}
+.guide .gh h2 svg{width:24px;height:24px;color:#7fe3d2}
+.guide .close{position:static;flex:none;background:rgba(255,255,255,.12)}
+.guide h3{font-size:15px;margin:20px 0 6px;color:var(--sand)}
+.guide .tip{margin:0 0 8px}
+.guide a{color:var(--coral-2);text-decoration:none}
+.guide a:hover{text-decoration:underline}
+.tlist{list-style:none}
+.tlist li{padding:9px 11px;margin:6px 0;border-radius:14px;background:rgba(255,255,255,.06);border:1px solid transparent}
+.tlist li.on{border-color:var(--sea);background:rgba(54,197,201,.12)}
+.tlist .r,.shop .r{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.tlist .go{font-size:15px;font-weight:700;text-decoration:underline;text-decoration-color:rgba(255,255,255,.35);text-underline-offset:3px;min-height:32px}
+.tlist .how{font-size:12px;color:var(--muted)}
+.tlist p{font-size:13px;color:#dbe6f0;margin-top:3px}
+.tlist p a,.pts a{font-size:11px;margin-left:2px}
+.pts{padding-left:20px;font-size:13px;color:#e3ebf3}
+.pts li{margin:5px 0}
+.shops{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
+.shop{padding:11px 12px;border-radius:14px;background:rgba(255,255,255,.06);font-size:13px}
+.shop b{font-size:15px}
+.shop .rate{font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;background:rgba(255,195,77,.2);color:#ffd98a}
+.shop dl div{display:flex;gap:8px;margin-top:5px}
+.shop dt{flex:none;width:34px;font-size:11px;color:var(--coral-2);font-weight:600;padding-top:2px}
+.shop dd{flex:1;color:#e3ebf3}
+.shop>a{display:inline-block;margin-top:8px;font-size:12px}
+.srcs{padding-left:22px;font-size:12px;color:var(--muted)}
+.srcs li{margin:3px 0;word-break:break-all}
 /* ---------- HUD：圖例、縮放、指北針 ---------- */
 #hud{position:fixed;right:calc(10px + var(--sr));bottom:calc(22px + var(--sb));display:flex;flex-direction:column-reverse;flex-wrap:wrap-reverse;align-items:flex-start;align-content:flex-start;gap:8px;z-index:12;max-height:calc(100vh - var(--top) - 34px - var(--st) - var(--sb));transition:bottom .35s,opacity .4s}
 #hud>.rot{order:1}#hud>.zoom{order:2}#hud>#peg{order:3}#hud>#btnDay{order:4}#hud>#legend{order:5}
@@ -162,6 +211,12 @@ body.placing #scene{cursor:crosshair}
 .close{position:absolute;top:10px;left:10px;width:38px;height:38px;border-radius:50%;background:rgba(8,30,54,.65);font-size:18px;z-index:2;color:#fff}
 .cb{padding:16px 18px 18px}
 .cb h2{font-size:22px;line-height:1.2}
+.aka{margin:6px 0 2px;font-size:13px;line-height:1.5;color:#dbe6f0}
+.aka div{display:flex;gap:8px;align-items:baseline}
+.aka dt{flex:none;font-size:11px;font-weight:600;color:var(--coral-2);padding:1px 7px;border-radius:999px;background:rgba(255,122,89,.16);white-space:nowrap}
+.aka dd{flex:1}
+.aka dd small{color:var(--muted);font-size:11px;margin-left:2px}
+.aka div+div{margin-top:4px}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
 .tags span{font-size:11px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.1)}
 .tags span.c{background:rgba(255,122,89,.25);color:#ffd2c4}
@@ -216,6 +271,29 @@ body.street #rail,body.street #topbar,body.street #panel,body.street #openPanel,
 body.street #attr{left:10px;bottom:calc(2px + var(--sb))}
 body.street #scene{cursor:grab}
 body.street .mk{transform-origin:50% 100%}
+/* ---------- Google 街景：沒金鑰時是一張小卡片（街景開在新分頁）；有金鑰時整頁嵌入（.embed） ---------- */
+#gsv{position:fixed;left:0;right:0;bottom:0;z-index:45;display:none;pointer-events:none}
+#gsv.open{display:block}
+#gsv.embed{top:0;background:#0b1622;pointer-events:auto}
+#gsvFrame{display:none;position:absolute;inset:0;width:100%;height:100%;border:0}
+#gsv.embed #gsvFrame{display:block}
+.gsvbar{position:absolute;left:50%;bottom:calc(20px + var(--sb));transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:8px;border-radius:18px;pointer-events:auto;max-width:calc(100vw - 16px);animation:gsvIn .3s ease-out}
+@keyframes gsvIn{from{opacity:0;transform:translate(-50%,16px)}}
+#gsv.embed .gsvbar{bottom:auto;top:calc(10px + var(--st))}
+.gsvbar .where{padding:0 8px 0 6px;line-height:1.3;flex:1 1 auto}
+.gsvbar .where b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gsvbar .where small{display:block;font-size:11px;color:var(--muted);max-width:340px}
+.gsvbar button,.gsvbar a{flex:none;min-height:42px;min-width:42px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,.1);font-size:13px;display:grid;place-items:center;text-decoration:none;color:#fff;white-space:nowrap}
+.gsvbar button:hover,.gsvbar a:hover{background:rgba(255,255,255,.2)}
+.gsvbar .pri{background:var(--sea);color:#06283a;font-weight:700}
+.gsvbar .pri:hover{background:#63dcdf}
+body.gsv #rail,body.gsv #topbar,body.gsv #panel,body.gsv #openPanel,body.gsv #hud,body.gsv #attr,body.gsv #labels{visibility:hidden}
+@media (max-width:560px){
+  .gsvbar{left:8px;right:8px;transform:none;flex-wrap:wrap;justify-content:flex-end;animation:none}
+  .gsvbar .where{flex:1 1 100%;padding:2px 6px 4px}
+  .gsvbar .where small{max-width:none}
+  .gsvbar .pri{flex:1 1 auto}
+}
 /* ---------- 中型螢幕（iPad 橫放、小筆電）：面板窄一點，圖例讓位給地圖 ---------- */
 @media (max-width:1180px){
   :root{--panel:308px}
@@ -246,6 +324,8 @@ body.street .mk{transform-origin:50% 100%}
   #legend{display:none}
   .grid{grid-template-columns:1fr}
   .tb.cine{font-size:0;padding:6px 9px}.tb.cine::before{content:"▶";font-size:13px}
+  .tb.turtle span{display:none}.tb.turtle{padding:6px 8px}
+  .card.guide{border-radius:22px 22px 0 0}
   .zoom button{width:42px;height:38px}
   .rot button{width:34px;height:42px}.rot #compass{width:42px}
   #peg{width:42px;height:42px}
@@ -275,6 +355,8 @@ body.street .mk{transform-origin:50% 100%}
   #topbar h1{font-size:15px}
   .tb{padding:7px 11px;font-size:13px}
   .tb.cine{font-size:13px;padding:7px 11px}.tb.cine::before{content:none}
+  .tb.turtle span{display:inline}.tb.turtle{padding:7px 11px}
+  .card.guide{border-radius:22px}
   #panel{border-radius:20px 20px 0 0;right:6px}
   .card{border-radius:22px;max-height:88vh;width:min(640px,calc(100% - 32px))}
   #modal{place-items:center;padding:16px}
@@ -317,6 +399,9 @@ body.street .mk{transform-origin:50% 100%}
   .card .thumbs button{flex:0 0 52px;height:36px}
   .card .cb{grid-column:2;grid-row:1/3;overflow-y:auto;min-height:0;padding:12px 14px 14px;-webkit-overflow-scrolling:touch}
   .opt button{min-height:30px;padding:5px 9px}
+  .card.guide{display:block;overflow-y:auto;width:min(760px,100%)}
+  .card.guide .cb{overflow:visible;padding:4px 16px 16px}
+  .guide .gh{padding:7px 10px 6px 16px}
   .cb h2{font-size:18px}
   .grid{gap:6px;margin-top:8px}
   .grid div{padding:7px 10px}

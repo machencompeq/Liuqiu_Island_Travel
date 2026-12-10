@@ -16,6 +16,20 @@
 
 金鑰只存在那台裝置瀏覽器的 localStorage，不會寫進程式碼。**不要把金鑰 commit 進 repo。**
 
+## Google 街景（丟小人）
+
+把右下角的小人丟到路上，會直接開 **Google 街景**。
+
+| 狀況 | 行為 | 需要什麼 |
+|---|---|---|
+| 沒有金鑰（預設） | 在新分頁開官方 Google 地圖的街景（`https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=緯度,經度&heading=方向`） | 不需要任何設定 |
+| 有金鑰、且勾選「有金鑰時嵌在頁面裡」 | 街景直接嵌在手冊頁面裡（Maps Embed API 的 `streetview` 模式） | 同一把金鑰要另外啟用 **Maps Embed API**（免費），金鑰的「API 限制」也要把它加進去 |
+| 勾選「改用 3D 模擬街景」 | 不開 Google，站在手冊自己的 3D 地圖裡看（沒網路也能用） | 無 |
+
+- 嵌入時如果畫面空白或顯示 Google 的錯誤訊息，通常是金鑰沒啟用 Maps Embed API 或 referrer 限制不符；上方列的「新分頁開啟 ↗」一定能用。
+- 小琉球有些小路 Google 沒拍街景，會自動跳到最近有街景的位置。
+- 瀏覽器若擋掉新分頁，畫面下方會留一張卡片，按「開啟 Google 街景 ↗」即可。
+
 ## 計價
 
 Map Tiles API 依請求量計費、有免費額度，2D 與 3D 是不同 SKU。用之前先看 Google Maps Platform 的計價頁，並在 Cloud Console 設**預算警示**與**每日配額上限**。
@@ -26,7 +40,7 @@ Map Tiles API 依請求量計費、有免費額度，2D 與 3D 是不同 SKU。�
 - 3D：`3d-tiles-renderer@0.5.4` 的 `TilesRenderer` ＋ `GoogleCloudAuthPlugin`（`autoRefreshToken`）＋ `GLTFExtensionsPlugin`（Draco）＋ `ReorientationPlugin`（以島中心為原點、Y 朝上）。外層 group 縮放 1/10 對齊「1 單位 = 10 m」；開啟時垂直誇張倍率改回 1；海平面先用 `GEOID_M = 19` 估計（`app.js` 第 13 章）。
 - 兩者都必須在畫面上顯示 Google 標示（右下 `#attr`）。
 
-> ⚠️ Google 2D／3D 這段程式**從未用真實金鑰測過**，第一次使用若有問題請回報錯誤訊息。
+> ⚠️ Google 2D／3D、以及「嵌在頁面裡的街景」這幾段程式**從未用真實金鑰測過**，第一次使用若有問題請回報錯誤訊息。
 
 ## 疑難排解
 
