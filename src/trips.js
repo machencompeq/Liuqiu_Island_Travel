@@ -14,7 +14,7 @@ const get = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); ret
 const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 const clone = o => JSON.parse(JSON.stringify(o));
 
-export const BUILTIN = { id: 'liuqiu-2027-01', title: '東港・小琉球 6 日', start: '2027-01-29', who: '一個人', builtin: true };
+export const BUILTIN = { id: 'liuqiu-2027-01', title: '東港・小琉球 6 日', start: '2027-01-29', who: '兩個人', builtin: true };
 export const parseDate = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 
 /** 從出發日產生 n 天的空白行程 */
