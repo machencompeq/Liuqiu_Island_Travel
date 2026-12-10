@@ -1,6 +1,7 @@
 node_modules/
 tools/fake-tiles/
 tools/screenshots/
+tools/cache/
 __pycache__/
 .DS_Store
 

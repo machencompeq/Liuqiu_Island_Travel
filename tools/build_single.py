@@ -1,32 +1,65 @@
 #!/usr/bin/env python3
-"""把 index.html + src/*.css/js + assets 打包成一個可直接分享的單一 HTML（dist/xiaoliuqiu-3d-guide.html）。
+"""把整個網站打包成一個可以直接傳給別人的 HTML（dist/xiaoliuqiu-3d-guide.html）。
 
-用法：python3 tools/build_single.py
-注意：Three.js / GSAP / 3d-tiles-renderer 仍從 jsDelivr CDN 載入；圖片轉成 data URI。
+    python tools/build_single.py
+
+做法
+    * styles.css 內嵌成 <style>。
+    * src/*.js 各自以文字形式放進頁面，啟動時轉成 blob: 模組並把彼此的 import 接起來
+      （不直接把檔案接在一起，因為各模組有同名的工具函式）。
+    * assets/geo/*.png（海岸距離場、高程）與 assets/binwan.jpg 轉成 data URI。
+    * 景點照片不內嵌（太大），改成直接連 Wikimedia Commons 的原圖；沒網路時顯示預留圖。
+    * Three.js／GSAP 仍從 jsDelivr 載入，衛星影像仍從 Esri 載入 → 開這個檔案需要網路。
 """
-import base64, re, pathlib
+import base64
+import json
+import pathlib
+import re
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-html = (ROOT / 'index.html').read_text(encoding='utf-8')
-css = (ROOT / 'src/styles.css').read_text(encoding='utf-8')
-data = (ROOT / 'src/data.js').read_text(encoding='utf-8')
-app = (ROOT / 'src/app.js').read_text(encoding='utf-8')
+ORDER = ['data', 'geo', 'photos', 'camera', 'models', 'app']        # 相依順序：被 import 的排前面
+MIME = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 
-data = re.sub(r'^export const ', 'const ', data, flags=re.M)
-app = re.sub(r"^import \{[^}]*\} from '\./data\.js';\n", '', app, flags=re.M)
-# app.js 開頭的 three import 要放在最前面，資料接在後面
-imports = ''.join(re.findall(r"^import .*?;\n", app, flags=re.M))
-app_body = re.sub(r"^import .*?;\n", '', app, flags=re.M)
-module = imports + '\n' + data + '\n' + app_body
 
-for p in sorted((ROOT / 'assets').glob('*')):
-    mime = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}.get(p.suffix.lower())
-    if mime:
-        uri = f'data:{mime};base64,' + base64.b64encode(p.read_bytes()).decode()
-        module = module.replace(f'assets/{p.name}', uri)
+def data_uri(p):
+    return f'data:{MIME[p.suffix.lower()]};base64,' + base64.b64encode(p.read_bytes()).decode()
 
-html = html.replace('<link rel="stylesheet" href="src/styles.css" />', '<style>\n' + css + '</style>')
-html = html.replace('<script type="module" src="src/app.js"></script>', '<script type="module">\n' + module + '</script>')
-out = ROOT / 'dist/xiaoliuqiu-3d-guide.html'
-out.parent.mkdir(exist_ok=True)
-out.write_text(html, encoding='utf-8')
-print(f'wrote {out.relative_to(ROOT)} ({out.stat().st_size/1024:.0f} KB)')
+
+def main():
+    html = (ROOT / 'index.html').read_text(encoding='utf-8')
+    css = (ROOT / 'src/styles.css').read_text(encoding='utf-8')
+    mods = {}
+    for name in ORDER:
+        src = (ROOT / f'src/{name}.js').read_text(encoding='utf-8')
+        if name == 'geo':
+            for p in sorted((ROOT / 'assets/geo').glob('*.png')):
+                src = src.replace(f'assets/geo/{p.name}', data_uri(p))
+        if name == 'photos':
+            # { src:'assets/photos/…', remote:'https://…' } → src 直接用遠端網址
+            src = re.sub(r"src:'assets/photos/[^']*',\s*remote:'([^']*)'", r"src:'\1', remote:'\1'", src)
+            src = src.replace('assets/binwan.jpg', data_uri(ROOT / 'assets/binwan.jpg'))
+        mods[name] = src
+
+    loader = '''
+const SRC = JSON.parse(document.getElementById('xlq-modules').textContent), URLS = {};
+for (const name of %s) {
+  const code = SRC[name].replace(/from '\\.\\/(\\w+)\\.js'/g, (m, dep) => "from '" + URLS[dep] + "'");
+  URLS[name] = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+}
+import(URLS.app);
+''' % json.dumps(ORDER)
+    payload = json.dumps(mods, ensure_ascii=False).replace('</', '<\\/')
+
+    a = '<link rel="stylesheet" href="src/styles.css" />'
+    b = '<script type="module" src="src/app.js"></script>'
+    assert a in html and b in html, 'index.html 的 <link>／<script> 寫法變了，請同步修改 build_single.py'
+    html = html.replace(a, '<style>\n' + css + '</style>')
+    html = html.replace(b, '<script type="application/json" id="xlq-modules">' + payload + '</script>\n<script type="module">' + loader + '</script>')
+    out = ROOT / 'dist/xiaoliuqiu-3d-guide.html'
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(html, encoding='utf-8', newline='\n')
+    print(f'wrote {out.relative_to(ROOT)} ({out.stat().st_size / 1024:.0f} KB)')
+
+
+if __name__ == '__main__':
+    main()

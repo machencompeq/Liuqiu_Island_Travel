@@ -95,3 +95,70 @@
 | 高程 | AWS Terrain Tiles（Terrarium PNG，z14） | 免金鑰；高度 = R×256 + G + B/256 − 32768 |
 | Google 2D | Map Tiles API `createSession` → `/v1/2dtiles/{z}/{x}/{y}` | 需金鑰；session 必填；混合 = satellite＋layerRoadmap、overlay:false |
 | Google 3D | Map Tiles API Photorealistic 3D Tiles（3d-tiles-renderer GoogleCloudAuthPlugin） | 需金鑰；不需 session；必須顯示 attribution |
+
+## 9. v0.4 座標總表與校正紀錄（2026-12）
+
+v0.4 把地圖改成真實比例、路線改走 OpenStreetMap 真實道路，座標不準會直接變成「圖釘插在錯的路上」，所以全部重新對過一次。
+來源優先順序不變：大鵬灣國家風景區官網 → Wikidata／Wikipedia／Commons → OpenStreetMap → 估計。每個景點的來源記在 `src/data.js` 的 `src` 欄位。
+
+| 景點 | id | 緯度, 經度 | 來源 |
+|---|---|---|---|
+| 白沙觀光港 | `port` | 22.35312, 120.38313 | 大鵬灣國家風景區官網 |
+| 白沙尾市區（美食街） | `downtown` | 22.3519, 120.3827 | OpenStreetMap |
+| 花瓶岩 | `vase` | 22.35566, 120.38076 | 大鵬灣國家風景區官網 |
+| 美人洞 | `beauty` | 22.35379, 120.37318 | 大鵬灣國家風景區官網 |
+| 蛤板灣（威尼斯海灘） | `gebanwan` | 22.33456, 120.36022 | 大鵬灣國家風景區官網 |
+| 落日亭 | `sunset` | 22.32437, 120.35349 | OpenStreetMap |
+| 海景咖啡（西岸，自選） | `cafe` | 22.3458, 120.3622 | 估計 |
+| 浮潛集合點（杉福一帶，依業者） | `snorkel` | 22.3419, 120.3626 | 估計 |
+| 極之宿 一館 | `hotel` | 22.3415, 120.3675 | 估計 |
+| 碧雲寺 | `temple` | 22.33809, 120.36982 | Wikidata |
+| 山豬溝 | `boar` | 22.33777, 120.36197 | OpenStreetMap |
+| 中澳沙灘（SUP／獨木舟） | `zhongao` | 22.35093, 120.38764 | 大鵬灣國家風景區官網 |
+| 小琉球海洋館（諾亞方舟） | `aquarium` | 22.3485, 120.3866 | 估計 |
+| 旭日亭 | `sunrise` | 22.33978, 120.38144 | OpenStreetMap |
+| 大福漁港 | `dafu` | 22.33436, 120.37463 | OpenStreetMap |
+| 龍蝦洞 | `lobster` | 22.34498, 120.38829 | OpenStreetMap |
+| 厚石裙礁 | `houshi` | 22.32527, 120.36598 | OpenStreetMap |
+| 烏鬼洞 | `wugui` | 22.33022, 120.35573 | 大鵬灣國家風景區官網 |
+| 白燈塔（琉球嶼燈塔） | `lighthouse` | 22.32884, 120.36651 | OpenStreetMap |
+| 杉福生態廊道・潮間帶 | `shanfu` | 22.34434, 120.36238 | OpenStreetMap |
+| 肚仔坪潮間帶 | `duzaiping` | 22.34973, 120.36524 | OpenStreetMap |
+| 紅番石・觀音石 | `redrock` | 22.32288, 120.36115 | OpenStreetMap |
+| 鹿粼梅花鹿園區 | `deer` | 22.3527, 120.3745 | 估計 |
+| 半潛艇（白沙港上船） | `subboat` | 22.3516, 120.3851 | OpenStreetMap |
+| 百年老榕樹秘境（網美老木） | `banyan` | 22.32733, 120.36513 | OpenStreetMap |
+| 三隆宮 | `sanlong` | 22.34675, 120.37674 | 大鵬灣國家風景區官網 |
+| 海子口漁港（夕陽） | `haizikou` | 22.323, 120.3573 | OpenStreetMap |
+| 濱灣文旅 | `binwan` | 22.4606, 120.4666 | 估計 |
+| 海上教堂咖啡（大鵬灣） | `church` | 22.44943, 120.4768 | OpenStreetMap |
+| 東港華僑市場 | `market` | 22.46819, 120.44359 | OpenStreetMap |
+| 東隆宮 | `donglong` | 22.46303, 120.44881 | Wikidata |
+| 光復路（東港鎮） | `guangfu` | 22.4642, 120.45 | OpenStreetMap（估計） |
+| 東港碼頭（東琉線交通船） | `pier` | 22.46859, 120.44428 | OpenStreetMap |
+
+### 這次改動比較大的
+
+- **落日亭**：舊資料放在西岸中段，實際在**島的西南角**（OSM「落日亭」節點）。介紹與交通文字已同步改掉。
+  → 行程提醒：1/30 美人洞（～17:05）接落日亭（17:10）只留 5 分鐘，實際騎車約 10–12 分鐘。行程沒有動，要不要調整由旅客決定。
+- **白燈塔**：改用 OSM 的燈塔節點，並用 Esri z18 衛星影像確認點落在塔身上。
+- **碧雲寺、東隆宮**：改用 Wikidata 座標。
+- **厚石裙礁**：原座標和紅番石幾乎重疊，改用 OSM 的位置。
+- **海上教堂**：改用 OSM「水上教堂遺址」節點。
+- **鹿粼梅花鹿園區**：依「復興路 161 號」一帶的門牌群推估，仍是估計。
+- **濱灣文旅**：依使用者的 Google 地圖截圖＋大和街位置推估，仍是估計。
+
+### 仍是估計值（UI 會標「估計」）
+
+極之宿一館、鹿粼梅花鹿園區、小琉球海洋館、浮潛集合點、海景咖啡、濱灣文旅、光復路小吃街。極之宿一館請以訂房確認信上的地址為準。
+
+### 地理底圖資料
+
+| 資料 | 來源 | 授權／備註 |
+|---|---|---|
+| 海岸線、道路（4 級）、建築輪廓、綠地、沙灘、東琉線航線 | OpenStreetMap（`api.openstreetmap.org/api/0.6/map`；Overpass 在這個網路連不到） | ODbL，畫面標示 © OpenStreetMap contributors |
+| 高程 | AWS Terrain Tiles（Terrarium 編碼，SRTM 等） | 島最高約 84 m；畫面上垂直誇張 1.6 倍 |
+| 衛星影像 | Esri World Imagery（執行時載入，不存進 repo） | 畫面標示 © Esri, Maxar, Earthstar Geographics |
+
+重新產生：`python tools/bake_geo.py`（下載快取在 `tools/cache/`，不進 git）。
+

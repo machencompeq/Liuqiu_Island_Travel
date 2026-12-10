@@ -1,13 +1,15 @@
 {
   "name": "xiaoliuqiu-3d-guide",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "小琉球 3D 互動旅遊手冊（2027/1/29–2/3 個人行程）",
   "scripts": {
-    "dev": "python3 -m http.server 8080",
-    "build": "python3 tools/build_single.py",
-    "tiles": "python3 tools/make_fake_tiles.py",
-    "test": "python3 tools/smoke_test.py"
+    "dev": "python tools/serve.py",
+    "build": "python tools/build_single.py",
+    "bake": "python tools/bake_geo.py",
+    "photos": "python tools/fetch_photos.py",
+    "test": "python tools/smoke_test.py",
+    "test:live": "python tools/smoke_test.py --live"
   },
   "devDependencies": {
     "three": "0.170.0",

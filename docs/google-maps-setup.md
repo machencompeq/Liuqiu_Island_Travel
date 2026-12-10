@@ -1,6 +1,8 @@
 # Google 圖層設定（Map Tiles API）
 
-手冊的「Google 衛星／混合／地圖」與「Google 3D 實景」都走 Google 官方 **Map Tiles API**，需要你自己的 API 金鑰。
+**不設定也能用**：手冊預設用 Esri 衛星影像，不需要任何金鑰。
+
+如果想把底圖換成 Google 的衛星影像，或試試「Google 3D 實景」（實驗性），兩者都走 Google 官方 **Map Tiles API**，需要你自己的 API 金鑰。
 
 ## 步驟
 
@@ -10,7 +12,7 @@
    - API 限制：只允許 Map Tiles API。
    - 應用程式限制：HTTP 參照網址，填你部署的網址，例如 `https://<你的帳號>.github.io/*`。
      （本機測試可以暫時加 `http://localhost:8080/*`；用 `file://` 開不會帶 referrer，限制後會被拒。）
-4. 打開手冊 → 右上「圖層」→ 貼上金鑰 → 儲存 → 點 Google 圖層。
+4. 打開手冊 → 右上「⚙」→ 貼上金鑰 → 儲存。底圖會自動換成 Google 衛星影像；要 3D 實景再勾選「Google 3D 實景（實驗性）」。
 
 金鑰只存在那台裝置瀏覽器的 localStorage，不會寫進程式碼。**不要把金鑰 commit 進 repo。**
 
@@ -20,9 +22,11 @@ Map Tiles API 依請求量計費、有免費額度，2D 與 3D 是不同 SKU。�
 
 ## 運作方式（給開發者）
 
-- 2D：`POST https://tile.googleapis.com/v1/createSession?key=…`（body 帶 `mapType`、`language: zh-TW`、`region: TW`，混合加 `layerTypes:['layerRoadmap'], overlay:false`）→ 用回傳的 `session` 取 `/v1/2dtiles/{z}/{x}/{y}?session=…&key=…`，拼成一張貼圖貼在 AWS 高程網格上。版權字串來自 `/tile/v1/viewport`。
-- 3D：`3d-tiles-renderer@0.5.4` 的 `TilesRenderer` ＋ `GoogleCloudAuthPlugin`（`autoRefreshToken`）＋ `GLTFExtensionsPlugin`（Draco）＋ `ReorientationPlugin`（以島中心為原點、Y 朝上）。外層 group 縮放 1/10 對齊「1 單位 = 10 m」；海平面先用 `GEOID_M = 19` 估計，載入後在外海打射線自動校正到 y = 0。
+- 2D：`POST https://tile.googleapis.com/v1/createSession?key=…`（body 帶 `mapType: 'satellite'`、`language: zh-TW`、`region: TW`）→ 用回傳的 `session` 取 `/v1/2dtiles/{z}/{x}/{y}?session=…&key=…`，和 Esri 圖磚一樣直接畫進各地形圖塊的 canvas（`app.js` 4-6）。失敗就退回 Esri。
+- 3D：`3d-tiles-renderer@0.5.4` 的 `TilesRenderer` ＋ `GoogleCloudAuthPlugin`（`autoRefreshToken`）＋ `GLTFExtensionsPlugin`（Draco）＋ `ReorientationPlugin`（以島中心為原點、Y 朝上）。外層 group 縮放 1/10 對齊「1 單位 = 10 m」；開啟時垂直誇張倍率改回 1；海平面先用 `GEOID_M = 19` 估計（`app.js` 第 13 章）。
 - 兩者都必須在畫面上顯示 Google 標示（右下 `#attr`）。
+
+> ⚠️ Google 2D／3D 這段程式**從未用真實金鑰測過**，第一次使用若有問題請回報錯誤訊息。
 
 ## 疑難排解
 
