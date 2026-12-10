@@ -104,10 +104,47 @@ function hull(len, beam, depth, mat) { const s = new THREE.Shape(), L = len / 2,
   const geo = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelSize: .06, bevelThickness: .06, bevelSegments: 2, curveSegments: 8 }); geo.rotateX(-Math.PI / 2);
   const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const k = .62 + .38 * THREE.MathUtils.clamp(p.getY(i) / depth, 0, 1); p.setZ(i, p.getZ(i) * k); p.setX(i, p.getX(i) > 0 ? p.getX(i) * (.86 + .14 * k) : p.getX(i)); }
   geo.computeVertexNormals(); return M(geo, mat); }
-export function ferryBoat(len = 9) { const b = len * .26, g = G(at(hull(len, b, len * .13, MAT.hull), 0, -.25, 0), box(len * .96, .12, b * .9, MAT.navy, -len * .02, len * .13 - .28, 0));
-  g.add(box(len * .56, len * .1, b * .78, MAT.white, -len * .06, len * .13 - .2, 0), box(len * .52, len * .035, b * .8, MAT.dark, -len * .06, len * .16, 0));
-  g.add(box(len * .36, len * .085, b * .62, MAT.white, -len * .02, len * .23 - .2, 0), box(len * .3, len * .03, b * .64, MAT.dark, .02 * len, len * .255, 0), box(len * .4, .08, b * .7, MAT.navy, -len * .02, len * .315 - .2, 0));
-  g.add(cyl(.04, .04, len * .12, MAT.metal, -len * .1, len * .31, 0, 5), box(.5, .06, .12, MAT.metal, -len * .1, len * .4, 0)); g.userData.bob = true; return g; }
+/* ---------- 交通船（東琉線那種雙層快艇）、機車 ---------- */
+const winTex = n => { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#f7f7f3'; g.fillRect(0, 0, 256, 64);
+  g.fillStyle = '#16222e'; const w = 256 / n; for (let i = 0; i < n; i++) { g.beginPath(); g.roundRect(i * w + w * .13, 15, w * .74, 28, 5); g.fill(); }
+  g.fillStyle = 'rgba(160,215,240,.35)'; for (let i = 0; i < n; i++) g.fillRect(i * w + w * .13, 15, w * .74, 9);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
+/** 有一排窗戶的船艙：左右兩側與正面貼窗戶貼圖 */
+function cabin(w, h, d, n, x, y, z) { const side = std({ map: winTex(n), roughness: .45 }), front = std({ map: winTex(Math.max(2, Math.round(n * d / w))), roughness: .45 });
+  return at(M(new THREE.BoxGeometry(w, h, d), [front, MAT.white, MAT.white, MAT.white, side, side]), x, y + h / 2, z); }
+export function ferryBoat(len = 9) { const b = len * .27, dk = len * .13 - .25, g = G(at(hull(len, b, len * .13, MAT.hull), 0, -.25, 0));
+  g.add(at(hull(len * 1.004, b * 1.03, .16, MAT.coral), 0, dk - .34, 0), at(hull(len * 1.006, b * 1.04, .07, MAT.navy), 0, dk - .5, 0));          // 船身腰線
+  g.add(box(len * .95, .1, b * .9, MAT.navy, -len * .02, dk - .04, 0));                                                                            // 主甲板
+  const h1 = len * .1, h2 = len * .082;
+  g.add(cabin(len * .6, h1, b * .82, 10, -len * .07, dk + .04, 0), box(len * .64, .09, b * .9, MAT.white, -len * .07, dk + .04 + h1, 0));          // 下層客艙＋上層甲板
+  g.add(cabin(len * .34, h2, b * .62, 6, len * .0, dk + .13 + h1, 0), box(len * .4, .08, b * .7, MAT.navy, -len * .01, dk + .13 + h1 + h2, 0));    // 上層客艙＋屋頂
+  const vis = box(len * .05, h2 * .7, b * .6, MAT.dark, len * .175, dk + .15 + h1, 0); vis.rotation.z = -.35; g.add(vis);                           // 駕駛艙斜窗
+  const y2 = dk + .13 + h1;
+  for (const sz of [-1, 1]) { g.add(box(len * .26, .03, .03, MAT.metal, -len * .3, y2 + .32, sz * b * .42)); for (let i = 0; i < 5; i++) g.add(box(.03, .32, .03, MAT.metal, -len * .42 + i * len * .06, y2, sz * b * .42));   // 後甲板欄杆
+    const ring = M(new THREE.TorusGeometry(.2, .07, 6, 14), MAT.coral); ring.position.set(-len * .22, dk + h1 * .55, sz * (b * .41 + .03)); g.add(ring);                                                                  // 救生圈
+    g.add(box(len * .1, len * .06, b * .12, MAT.coral, -len * .2, y2 + h2 + .08, sz * b * .2), box(len * .1, .06, b * .13, MAT.dark, -len * .2, y2 + h2 + .08 + len * .06, sz * b * .2)); }                               // 煙囪
+  g.add(box(.04, .34, b * .88, MAT.metal, -len * .43, y2, 0), box(.04, .03, b * .88, MAT.metal, -len * .43, y2 + .32, 0));
+  const my = y2 + h2 + .08; g.add(cyl(.045, .06, len * .12, MAT.metal, len * .04, my, 0, 6), box(.08, .05, .7, MAT.metal, len * .04, my + len * .09, 0), box(.5, .07, .14, MAT.white, len * .04, my + len * .125, 0), ball(.07, MAT.lamp, len * .04, my + len * .16, 0));   // 桅杆、雷達、桅燈
+  const flag = M(new THREE.PlaneGeometry(.55, .34), std({ color: 0xd8322a, side: THREE.DoubleSide, roughness: .8 })); flag.position.set(-len * .47, y2 + .62, 0); g.add(cyl(.02, .02, .8, MAT.metal, -len * .44, y2, 0, 5), flag);
+  g.add(box(len * .05, .05, b * .5, MAT.dark, len * .36, dk + .02, 0), cyl(.07, .07, .16, MAT.metal, len * .4, dk + .02, 0, 8));                    // 船頭絞盤
+  g.userData.bob = true; return g; }
+/** 機車（車頭朝 +x）＋戴安全帽的騎士；回傳的 userData.wheels 可以拿來轉輪子 */
+export function scooter(body = MAT.coral) {
+  const g = G(), wheels = [];
+  for (const x of [-.62, .66]) { const w = M(new THREE.TorusGeometry(.25, .1, 8, 18), MAT.dark), hub = M(new THREE.CylinderGeometry(.12, .12, .16, 10), MAT.metal); hub.rotation.x = Math.PI / 2; const wg = G(w, hub); wg.position.set(x, .35, 0); g.add(wg); wheels.push(wg); }
+  g.add(box(.72, .09, .36, MAT.dark, .02, .3, 0), box(.8, .3, .4, body, -.48, .38, 0), box(.5, .16, .36, body, -.5, .66, 0), box(.72, .1, .34, MAT.dark, -.42, .8, 0));       // 踏板、車身、坐墊
+  const shield = box(.1, .66, .42, body, .5, .36, 0); shield.rotation.z = -.22; g.add(shield, box(.34, .06, .3, body, .68, .62, 0));                                              // 前擋板、前土除
+  const col = cyl(.04, .04, .62, MAT.metal, .5, .62, 0, 6); col.rotation.z = -.22; g.add(col, box(.07, .07, .66, MAT.dark, .44, 1.2, 0), box(.2, .16, .26, body, .5, 1.06, 0), ball(.085, MAT.lamp, .61, 1.1, 0));   // 龍頭、把手、大燈
+  for (const sz of [-1, 1]) g.add(cyl(.012, .012, .2, MAT.metal, .42, 1.22, sz * .28, 4), box(.02, .09, .12, MAT.dark, .42, 1.4, sz * .28));                                   // 後照鏡
+  g.add(box(.06, .1, .22, MAT.lantern, -.9, .56, 0), box(.3, .04, .3, MAT.metal, -.78, .86, 0));                                                                                 // 尾燈、後貨架
+  // 騎士
+  const shirt = std({ color: 0x2ec4c9, roughness: .8 }), pants = std({ color: 0x33415a, roughness: .9 }), skin = std({ color: 0xe9b98f, roughness: .8 });
+  const torso = box(.3, .56, .4, shirt, -.36, .86, 0); torso.rotation.z = -.12; g.add(torso);
+  for (const sz of [-1, 1]) { const thigh = box(.44, .15, .15, pants, -.14, .84, sz * .13); const shin = box(.14, .46, .14, pants, .1, .4, sz * .14); const arm = box(.5, .11, .11, shirt, 0, 1.12, sz * .22); arm.rotation.z = -.32; arm.position.x = .08;
+    g.add(thigh, shin, box(.24, .08, .13, MAT.dark, .14, .36, sz * .14), arm, ball(.07, skin, .4, 1.22, sz * .26)); }
+  g.add(ball(.17, skin, -.3, 1.6, 0), at(M(new THREE.SphereGeometry(.215, 14, 10, 0, Math.PI * 2, 0, Math.PI * .62), MAT.white), -.31, 1.63, 0), box(.05, .1, .3, MAT.dark, -.12, 1.62, 0));   // 頭、安全帽、鏡片
+  g.add(box(.26, .34, .3, std({ color: 0xf2bf32, roughness: .8 }), -.62, .98, 0));                                                                                              // 後背包
+  g.userData.wheels = wheels; return g; }
 function fishingBoat(len, color) { const b = len * .3, g = G(at(hull(len, b, len * .16, color), 0, -.2, 0), box(len * .98, .1, b * .92, MAT.red, 0, len * .16 - .22, 0));
   g.add(box(len * .26, len * .2, b * .6, MAT.white, -len * .22, len * .16 - .2, 0), box(len * .3, .08, b * .68, MAT.navy, -len * .22, len * .36 - .2, 0), cyl(.04, .04, len * .5, MAT.wood, len * .1, len * .1, 0, 5));
   const boom = cyl(.03, .03, len * .45, MAT.wood, 0, 0, 0, 5); boom.rotation.z = 1.1; boom.position.set(len * .28, len * .42, 0); g.add(boom); g.userData.bob = true; return g; }

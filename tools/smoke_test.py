@@ -136,6 +136,55 @@ async def run(b, name, vp, mobile, fails, errors):
         c3 = await get()
         check(abs(c3['theta'] - c2['theta']) > .05, '右鍵拖曳會旋轉')
 
+    # 旋轉：⟳ 按一下轉 45°、點指北針轉回正北
+    t0 = await pg.evaluate('__xlq.cam.theta')
+    await pg.locator('#rotR').click()
+    await pg.wait_for_timeout(900)
+    t1 = await pg.evaluate('__xlq.cam.theta')
+    check(abs(abs(t1 - t0) - 0.785) < .1, f'按 ⟳ 旋轉 45°（{t1 - t0:+.2f} rad）')
+    await pg.locator('#compass').click()
+    await pg.wait_for_timeout(1300)
+    t2 = await pg.evaluate('__xlq.cam.theta')
+    check(abs(((t2 + 3.14159) % 6.28318) - 3.14159) < .03, '點指北針轉回北方朝上')
+
+    # 版面：右下角的控制鈕都在畫面內、彼此不重疊
+    boxes = await pg.evaluate("""['#rotL', '#compass', '#rotR', '#zIn', '#zOut', '#btnTilt', '#peg'].map(q => { const r = document.querySelector(q).getBoundingClientRect(); return [q, r.left, r.top, r.right, r.bottom] })""")
+    vw, vh = vp['width'], vp['height']
+    inside = all(b[1] >= 0 and b[2] >= 0 and b[3] <= vw + .5 and b[4] <= vh + .5 for b in boxes)
+    overlap = any(a[1] < b[3] - 1 and a[3] > b[1] + 1 and a[2] < b[4] - 1 and a[4] > b[2] + 1 for i, a in enumerate(boxes) for b in boxes[i + 1:])
+    check(inside and not overlap, '控制鈕都在畫面內且不重疊')
+
+    # 沿路線跑的機車（單日才有）
+    r0 = await pg.evaluate('(() => { const o = __xlq.riderObj.bike, r = __xlq.rider; return r ? [r.pts.length, o.position.x, o.position.z] : null })()')
+    await pg.wait_for_timeout(1600)
+    r1 = await pg.evaluate('(() => { const o = __xlq.riderObj.bike, r = __xlq.rider; return r ? [r.pts.length, o.position.x, o.position.z] : null })()')
+    check(bool(r0 and r1) and r0[0] > 20 and abs(r0[1] - r1[1]) + abs(r0[2] - r1[2]) > .05, '機車沿著當天路線移動')
+
+    # 街景：放在白沙港附近的路上 → 第一人稱、可前進、有 Google 街景連結、可離開
+    await pg.evaluate('(() => { const p = __xlq.toLocal(22.3530, 120.3810); __xlq.enterStreet(p.x, p.z, .6); })()')
+    await pg.wait_for_timeout(2600)
+    check(await pg.evaluate("__xlq.street.on && document.body.classList.contains('street')") is True, '進入街景')
+    await shot('street')
+    bar = await pg.evaluate("(() => { const r = document.querySelector('#streetBar').getBoundingClientRect(); return [r.left, r.right, r.bottom] })()")
+    check(bar[0] >= -1 and bar[1] <= vw + 1 and bar[2] <= vh + 1, '街景列完整顯示在畫面內')
+    s0 = await pg.evaluate('[__xlq.street.x, __xlq.street.z]')
+    moved = 0
+    for _ in range(4):          # 這個方向沒路就轉 45° 再試
+        await pg.locator('#stF').click()
+        await pg.wait_for_timeout(2400)
+        s1 = await pg.evaluate('[__xlq.street.x, __xlq.street.z]')
+        moved = ((s0[0] - s1[0]) ** 2 + (s0[1] - s1[1]) ** 2) ** .5 * 10
+        if moved > 5:
+            break
+        await pg.locator('#stR').click()
+        await pg.wait_for_timeout(600)
+    check(moved > 5, f'街景按「前進」沿著路走（{moved:.0f} m）')
+    href = await pg.get_attribute('#stG', 'href') or ''
+    check(href.startswith('https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=22.3'), 'Google 街景連結指向目前位置')
+    await pg.locator('#stX').click()
+    await pg.wait_for_timeout(1800)
+    check(await pg.evaluate('!__xlq.street.on && __xlq.cam.enabled') is True, '離開街景回到地圖')
+
     # 電影導覽：開始後進入 cine 狀態，可以結束
     await pg.evaluate("document.querySelector('#btnCine').click()")
     await pg.wait_for_timeout(5000)
@@ -160,6 +209,8 @@ async def main():
                                     args=['--ignore-gpu-blocklist', '--enable-gpu', '--enable-unsafe-swiftshader'] + (['--use-angle=d3d11'] if sys.platform == 'win32' else []))   # 盡量用真的顯示卡；沒有就退回軟體算圖
         await run(b, 'desktop', {'width': 1400, 'height': 860}, False, fails, errors)
         await run(b, 'mobile', {'width': 390, 'height': 844}, True, fails, errors)
+        await run(b, 'landscape', {'width': 844, 'height': 390}, True, fails, errors)     # 手機橫放
+        await run(b, 'tablet', {'width': 820, 'height': 1180}, True, fails, errors)        # 平板直放
         await b.close()
     print('JS 錯誤：', errors or '無')
     print('未通過：', fails or '無')

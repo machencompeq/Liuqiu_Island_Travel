@@ -30,12 +30,12 @@ python tools/serve.py              # 或 npm run dev → http://localhost:8080
 
 ```
 index.html            頁面骨架（rail、topbar、設定面板、行程面板、HUD、modal、燈箱、電影模式黑邊）
-src/styles.css        全部樣式（手機斷點 760px：面板變底部抽屜、rail 變窄）
+src/styles.css        全部樣式（響應式斷點見下方「響應式版面」）
 src/data.js           ★ 資料層：CONFIG、DAY_COLORS、SPOTS、ITINERARY
 src/geo.js            ★ 自動產生（tools/bake_geo.py）：OSM 海岸線／道路／建築／綠地／航線，單位公尺
 src/photos.js         ★ 自動產生（tools/fetch_photos.py）：每個景點的照片清單與授權
-src/camera.js         地圖式攝影機 MapCamera（抓地平移、游標為中心縮放、雙指旋轉／俯仰、慣性）
-src/models.js         程序化地標模型 BUILD[model]()、tree、palm、ferryBoat、makeTurtle
+src/camera.js         地圖式攝影機 MapCamera（抓地平移、游標為中心縮放、右鍵／Alt＋拖曳／雙指旋轉與俯仰、Q／E 鍵、`spin` 持續旋轉、慣性）
+src/models.js         程序化地標模型 BUILD[model]()、tree、palm、ferryBoat（雙層交通船）、scooter（機車＋騎士）、makeTurtle
 src/app.js            主程式（約 800 行，章節編號如下）
 assets/geo/*.png      自動產生：island（海岸距離場＋高程）、donggang（陸地遮罩）、region（遠景高程）
 assets/photos/<id>/   自動產生：景點照片（Wikimedia Commons，長邊 ≤1280px）
@@ -60,17 +60,28 @@ tools/cache/          bake_geo.py 的下載快取（已 gitignore）
 | 4-5 | 建築、樹木 | OSM 輪廓擠出（屋頂貼衛星影像、牆面程序化窗戶）；樹依影像綠色程度撒 InstancedMesh，會避開道路／建築／景點 |
 | 4-6 | 衛星影像 | Esri 圖磚（或 Google 官方 2D tiles session）直接畫進各圖塊的 canvas，先低解析再高解析 |
 | 5 | 道路網與路徑 | `GEO.roads` 接成圖、每 15 m 加密、Dijkstra＋binary heap；`segment()` 自動判斷島內／東港／交通船航線 |
-| 6 | 路線 | 貼地緞帶（螢幕固定寬度、深色描邊、流動箭頭、渡輪虛線；總覽時每天錯開車道） |
+| 6 | 路線 | 貼地緞帶（螢幕固定寬度、深色描邊、指向前進方向的流動箭頭、渡輪虛線；總覽時每天錯開車道）。`buildRider()`／`updateRider()`：單日時一台機車沿當天路線跑，過海那段換成交通船；速度跟鏡頭遠近走（拉近 ≈ 真實車速） |
 | 7 | 模型 | `rebuildModels()`；`scaled[]`（遠看放大成圖示、近看接近真實比例）、`animated[]`（燈塔光束、海龜、交通船） |
 | 8 | 標記 | CSS 圖釘＋螢幕空間碰撞避讓（`.mini`／`.gone`） |
-| 9 | 攝影機 | `cam`（MapCamera）、`flyTo()`、`flyToPoints()`（依鏡頭方向量範圍，避開側欄／底部抽屜） |
+| 9 | 攝影機 | `cam`（MapCamera）、`flyTo()`、`flyToPoints()`（依鏡頭方向量範圍，避開側欄／底部抽屜，避讓量直接量 DOM）。右下角 `#rotL`／`#rotR`（點一下 45°、按住持續轉）、`#compass`（拖曳旋轉、點一下回正北） |
 | 10 | UI | rail、面板（總覽卡片／單日清單＋拖曳排序）、候選景點、`setNext()`、`optimize()` |
 | 11 | 詳情視窗 | `photoList()`（`PHOTOS`）、本機檔失敗 → `remote` → placeholder；輪播、縮圖列、燈箱 |
 | 12 | 點擊／懸停 | 用螢幕距離挑最近的景點 |
 | 13 | 設定 | Google 金鑰（選用）、Google 3D 實景（實驗性）、`updateAttr()` 出處標示 |
 | 14 | 電影模式 | `startCine()`／`stopCine()` |
+| 14b | 街景模式 | 把 `#peg` 小人拖到地圖上（或點小人再點地圖）→ `enterStreet(x,z)` 吸附到最近的道路節點，第一人稱（`street = { on, x, y, z, yaw, pitch }`，視角 62°）；拖曳環顧、點路面或 `streetForward()` 沿道路圖前進；`buildRoadMesh()` 第一次進街景時把所有道路鋪成柏油路面；`#stG` 連到**官方 Google Maps URL** 的街景（不需金鑰、開新分頁）；`exitStreet()` |
 | 15 | 後製 | EffectComposer：清除壞像素 → Bloom → Output → 調色／暗角／顆粒；手機不開 |
-| 16 | 啟動／迴圈 | 陰影只在鏡頭移動夠遠時重算（`shadowDirty`）；效能保護：每 2.5 秒量實際 fps，連續兩次 < 27 就降一級（關後製 → 樹減半 → 降解析度）。`window.__xlq` 是除錯掛勾（測試會用）：`state, SPOTS, cam, P, animated, renderer, scene, perf, post, toLocal, openModal, setDay, flyTo, startCine, stopCine, ready` |
+| 16 | 啟動／迴圈 | 陰影只在鏡頭移動夠遠時重算（`shadowDirty`）；效能保護：每 2.5 秒量實際 fps，連續兩次 < 27 就降一級（關後製 → 樹減半 → 降解析度）。`window.__xlq` 是除錯掛勾（測試會用）：`state, SPOTS, cam, P, animated, renderer, scene, perf, post, toLocal, openModal, setDay, flyTo, startCine, stopCine, street, enterStreet, exitStreet, streetForward, rider, riderObj, ready` |
+
+### 響應式版面（`src/styles.css` 與 `app.js` 的 `compact()`／`shortScreen()` 用同一組條件，要改請一起改）
+
+| 版面 | 條件 | 樣子 |
+|---|---|---|
+| 桌面／平板橫放 | 其他 | 左 rail＋側邊面板（`--panel` 350px；≤1180px 寬縮成 308px 並藏圖例；≥1700px 放大成 390px） |
+| 手機、平板直放（compact） | `(max-width:900px) and (orientation:portrait)` 或 `(max-width:760px) and (min-height:541px)` | 面板變底部抽屜（高度 `--sheet`），預設收起；平板直放字級與 rail 較大 |
+| 手機橫放（short） | `(max-height:540px) and (orientation:landscape)` | 側邊面板預設收起、控制鈕橫排、景點視窗左圖右文、電影黑邊變薄 |
+
+HUD（右下）由下往上排：旋轉 → 縮放 → 街景小人 → 看整段 → 圖例，高度不夠會自動往左折成第二欄。位置都有算 `safe-area-inset`，高度用 `dvh`（有支援時）。
 
 ### 資料模型
 
@@ -109,7 +120,7 @@ python tools/fetch_photos.py    # 依程式內的 CURATED 清單從 Commons 下�
 
 ```bash
 pip install -r tools/requirements.txt && playwright install chromium
-python tools/smoke_test.py            # 擋掉外部影像 → 測內建向量地圖；桌面 15 項＋手機 12 項檢查
+python tools/smoke_test.py            # 擋掉外部影像 → 測內建向量地圖；四種螢幕：桌面 1400×860、手機直放 390×844、手機橫放 844×390、平板直放 820×1180
 python tools/smoke_test.py --live     # 真實網路（Esri 衛星影像）
 python tools/smoke_test.py --dist     # 測單檔版
 ```
@@ -120,6 +131,9 @@ python tools/smoke_test.py --dist     # 測單檔版
 shader 的坑：負數丟進 `pow()`、顏色出現負值，都會變成 NaN → 後製的 Bloom 會把它擴散成整片黑。寫 shader 時底數一律 `max(…, 0.0)`。
 
 ## 6. 已知問題（詳見 docs/roadmap.md）
+
+- 街景是「站在這個 3D 世界裡看」，不是真實照片：地面是衛星影像（近看會糊）、建築是白模。要看真實街景請按街景列的「Google 街景 ↗」（官方連結，開新分頁；小琉球部分小路 Google 沒有街景）。
+- 街景的路面寬度是依 OSM 道路等級猜的（8／6／4.2／2.2 m），路口沒有做接合。
 
 - 拖曳排序後時間欄位不會重算。
 - 內顯等級的電腦（實測 Intel UHD 730、1440×880）開後製只有約 20 fps，會自動關掉後製回到 30–40 fps；真的 iPad／手機上的效能還沒實測。

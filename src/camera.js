@@ -24,13 +24,15 @@ export class MapCamera {
     this.vel = new THREE.Vector3();            // 平移慣性（單位／秒）
     this.zoomGoal = null; this.zoomAnchor = null;   // 平滑縮放：目標距離與錨點（螢幕座標）
     this.onStart = null;                       // 使用者開始操作時呼叫（用來中斷飛行動畫）
-    this.enabled = true; this.moved = false;
+    this.enabled = true; this.moved = false; this.spin = 0;      // spin：持續旋轉速度（弧度／秒），給畫面上的旋轉按鈕用
     this._ptr = new Map(); this._ray = new THREE.Raycaster(); this._plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._v = new THREE.Vector3(); this._g = null; this._last = []; this._gesture = null; this._tap = { t: 0, x: 0, y: 0 };
     const o = { passive: false };
     dom.addEventListener('pointerdown', e => this._down(e), o); dom.addEventListener('pointermove', e => this._move(e), o);
     for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) dom.addEventListener(t, e => this._up(e), o);
     dom.addEventListener('wheel', e => this._wheel(e), o); dom.addEventListener('contextmenu', e => e.preventDefault());
+    // 右鍵拖曳旋轉時，放開的位置可能在標籤或面板上 → 整頁都不要跳出右鍵選單
+    addEventListener('contextmenu', e => { if (performance.now() - this._rdrag < 400) e.preventDefault(); }, true); this._rdrag = -1e9;
     dom.addEventListener('dblclick', e => { e.preventDefault(); this.zoomBy(.5, e.clientX, e.clientY); });
     dom.addEventListener('keydown', e => this._key(e));
     this.apply();
@@ -60,7 +62,7 @@ export class MapCamera {
   /* ---------- 指標事件 ---------- */
   _down(e) {
     if (!this.enabled) return;
-    this.dom.setPointerCapture?.(e.pointerId); this._ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, mod: e.ctrlKey || e.shiftKey || e.metaKey });
+    this.dom.setPointerCapture?.(e.pointerId); this._ptr.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button, mod: e.ctrlKey || e.shiftKey || e.metaKey || e.altKey });
     this._begin(); this.moved = false; this._last.length = 0;
     if (this._ptr.size === 1) this._g = this.ground(e.clientX, e.clientY);
     else if (this._ptr.size === 2) this._startGesture();
@@ -77,7 +79,7 @@ export class MapCamera {
     if (Math.abs(dx) + Math.abs(dy) > 0) e.preventDefault();
     if (this._ptr.size === 1) {
       if (e.pointerType === 'mouse' && (p.b === 2 || p.b === 1 || p.mod)) {          // 旋轉＋俯仰
-        this.theta -= dx * .0055; this.phi = clamp(this.phi - dy * .0045, 0, this.maxPhi); this.moved = true;
+        this.theta -= dx * .0055; this.phi = clamp(this.phi - dy * .0045, 0, this.maxPhi); this.moved = true; this._rdrag = performance.now();
       } else {                                                                         // 平移：抓住地面
         const before = this.target.clone(); this._pin(this._g, p.x, p.y);
         const now = performance.now(); this._last.push({ t: now, x: this.target.x - before.x, z: this.target.z - before.z });
@@ -104,7 +106,7 @@ export class MapCamera {
   }
   _up(e) {
     if (!this._ptr.has(e.pointerId)) return;
-    const p = this._ptr.get(e.pointerId); this._ptr.delete(e.pointerId);
+    const p = this._ptr.get(e.pointerId); if (p.b === 2 && this.moved) this._rdrag = performance.now(); this._ptr.delete(e.pointerId);
     if (this._ptr.size === 1) { const r = [...this._ptr.values()][0]; this._g = this.ground(r.x, r.y); this._gesture = null; this._last.length = 0; return; }
     if (this._ptr.size === 0) {
       this._gesture = null;
@@ -126,6 +128,7 @@ export class MapCamera {
     const step = this.dist * .12, f = new THREE.Vector3(-Math.sin(this.theta), 0, -Math.cos(this.theta)), r = new THREE.Vector3(-f.z, 0, f.x);
     const k = { ArrowUp: f, ArrowDown: f.clone().negate(), ArrowRight: r, ArrowLeft: r.clone().negate() }[e.key];
     if (k) { this._begin(); this.vel.copy(k.multiplyScalar(step * 5)); e.preventDefault(); }
+    else if (e.key === 'q' || e.key === 'Q') { this._begin(); this.theta += .26; } else if (e.key === 'e' || e.key === 'E') { this._begin(); this.theta -= .26; }
     else if (e.key === '+' || e.key === '=') this.zoomBy(.6); else if (e.key === '-' || e.key === '_') this.zoomBy(1 / .6);
   }
   /** 以螢幕點為中心縮放（沒給座標就用畫面中心）；k < 1 = 放大 */
@@ -137,7 +140,7 @@ export class MapCamera {
 
   /* ---------- 每幀更新 ---------- */
   update(dt) {
-    dt = Math.min(dt, .05);
+    dt = Math.min(dt, .05); if (this.spin) this.theta += this.spin * dt;
     if (this.zoomGoal != null) {
       const g = this.ground(this.zoomAnchor.x, this.zoomAnchor.y), k = 1 - Math.exp(-dt * 14);
       this.dist += (this.zoomGoal - this.dist) * k; this._pin(g, this.zoomAnchor.x, this.zoomAnchor.y);

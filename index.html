@@ -57,10 +57,22 @@
 <div id="hud">
   <div id="legend" class="glass"></div>
   <button class="hb glass" id="btnDay">看整段路線</button>
+  <button id="peg" class="glass" title="街景小人：拖到地圖上（或點一下再點地圖）進入街景" aria-label="街景小人"><svg viewBox="0 0 24 24"><circle cx="12" cy="5.2" r="3.2" fill="#ffc34d"/><path d="M6.5 11.2c0-1.6 1.3-2.7 2.9-2.7h5.2c1.6 0 2.9 1.1 2.9 2.7v4.3h-1.9V22h-2.5v-5.2h-2.2V22H8.4v-6.5H6.5z" fill="#ffc34d"/></svg></button>
   <div class="zoom glass"><button id="zIn" aria-label="放大">＋</button><button id="zOut" aria-label="縮小">－</button><button id="btnTilt" aria-label="切換俯視／立體">2D</button></div>
-  <button id="compass" class="glass" title="指北針（點一下轉回北方朝上）" aria-label="轉回北方朝上"><svg viewBox="0 0 34 34"><polygon points="17,3 22,18 17,15 12,18" fill="#ff7a59"/><polygon points="17,31 22,16 17,19 12,16" fill="#f3e9d7" opacity=".7"/></svg></button>
+  <div class="rot glass" role="group" aria-label="旋轉地圖">
+    <button id="rotL" title="向左旋轉（按住持續轉）" aria-label="向左旋轉"><svg viewBox="0 0 24 24"><path d="M7.1 7.1A7 7 0 1 1 5 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M7.6 2.8v4.8H2.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button id="compass" title="指北針：拖曳可旋轉，點一下轉回北方朝上" aria-label="指北針，點一下轉回北方朝上"><svg viewBox="0 0 34 34"><polygon points="17,3 22,18 17,15 12,18" fill="#ff7a59"/><polygon points="17,31 22,16 17,19 12,16" fill="#f3e9d7" opacity=".7"/></svg></button>
+    <button id="rotR" title="向右旋轉（按住持續轉）" aria-label="向右旋轉"><svg viewBox="0 0 24 24"><path d="M16.9 7.1A7 7 0 1 0 19 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M16.4 2.8v4.8h4.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
 </div>
 <div id="attr"></div>
+<div id="pegGhost" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="5.2" r="3.2" fill="#ffc34d"/><path d="M6.5 11.2c0-1.6 1.3-2.7 2.9-2.7h5.2c1.6 0 2.9 1.1 2.9 2.7v4.3h-1.9V22h-2.5v-5.2h-2.2V22H8.4v-6.5H6.5z" fill="#ffc34d"/></svg></div>
+<div id="streetBar" class="glass" role="toolbar" aria-label="街景">
+  <div class="where"><b id="stWhere">街景</b><small>拖曳環顧・點地面前進</small></div>
+  <button id="stL" aria-label="向左轉">⟲</button><button id="stF" class="pri" aria-label="前進">▲ 前進</button><button id="stR" aria-label="向右轉">⟳</button>
+  <a id="stG" target="_blank" rel="noopener" title="在新分頁開啟這個位置的 Google 街景（真實照片）">Google 街景 ↗</a>
+  <button id="stX">離開街景</button>
+</div>
 <div id="cineTop" class="bar"></div><div id="cineBot" class="bar"><div id="cineSub"></div></div>
 <button id="cineExit" class="glass">結束導覽</button>
 

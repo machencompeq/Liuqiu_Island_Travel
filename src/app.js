@@ -9,7 +9,7 @@ import { CONFIG, DAY_COLORS, SPOTS, ITINERARY } from './data.js';
 import { GEO } from './geo.js';
 import { PHOTOS } from './photos.js';
 import { MapCamera } from './camera.js';
-import { BUILD, makeTurtle, ferryBoat } from './models.js';
+import { BUILD, makeTurtle, ferryBoat, scooter } from './models.js';
 
 /* =====================================================================
  * 2. 工具
@@ -23,6 +23,8 @@ const toLocal = (lat, lon) => ({ x: (lon - CONFIG.ORIGIN.lon) * M_LON / U, z: -(
 const toLatLon = (x, z) => ({ lat: CONFIG.ORIGIN.lat - z * U / M_LAT, lon: CONFIG.ORIGIN.lon + x * U / M_LON });
 const hash = (x, y = 0) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
 const MOBILE = Math.min(innerWidth, innerHeight) <= 760, TOUCH = matchMedia('(pointer:coarse)').matches;
+/** 版型（要和 styles.css 的斷點一致）：compact = 行程面板是底部抽屜（手機、平板直向）；shortScreen = 矮螢幕（手機橫向） */
+const compact = () => matchMedia('(max-width:900px) and (orientation:portrait),(max-width:760px) and (min-height:541px)').matches, shortScreen = () => matchMedia('(max-height:540px) and (orientation:landscape)').matches;   // 與 styles.css 的斷點一致
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 3200); }
 function placeholder(spot, i, caption) {
   const pal = [['#0b2a4a', '#36c5c9'], ['#ff7a59', '#ffd29e'], ['#173f6b', '#f3e9d7']][i % 3];
@@ -392,22 +394,23 @@ function dayStats(d) { let km = 0, mkm = 0, f = 0; for (let i = 0; i < d.stops.l
  * 6. 路線：貼地的緞帶（螢幕上固定寬度，像導航 App 的路線），箭頭往前進方向流動
  * ===================================================================== */
 const routeGroup = new THREE.Group(); scene.add(routeGroup);
-const routeU = { uTime: { value: 0 }, uPx: { value: .001 }, uPeriod: { value: 8 }, uBlend: { value: 0 }, uHalf: { value: 5 } };
+const routeU = { uTime: { value: 0 }, uPx: { value: .001 }, uPeriod: { value: 8 }, uBlend: { value: 0 }, uHalf: { value: 5 }, uMinW: { value: .2 } };
 const routeMats = DAY_COLORS.map((c, i) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
   uniforms: { ...routeU, uColor: { value: new THREE.Color(c) }, uOff: { value: 0 }, uLane: { value: i } },
-  vertexShader: `attribute vec3 aSide; attribute float aAlong, aKind; uniform float uPx, uHalf, uOff; varying float vU, vAlong, vKind;
-    void main(){ vec4 mv0 = modelViewMatrix * vec4(position, 1.0); float hw = clamp(uHalf * -mv0.z * uPx, .2, 60.0);
+  vertexShader: `attribute vec3 aSide; attribute float aAlong, aKind; uniform float uPx, uHalf, uOff, uMinW; varying float vU, vAlong, vKind;
+    void main(){ vec4 mv0 = modelViewMatrix * vec4(position, 1.0); float hw = clamp(uHalf * -mv0.z * uPx, uMinW, 60.0);
       vec3 p = position + vec3(aSide.x, 0.0, aSide.z) * hw * (aSide.y + uOff); vU = aSide.y; vAlong = aAlong; vKind = aKind;
       vec4 mv = modelViewMatrix * vec4(p, 1.0); mv.xyz *= .9955;            // 往鏡頭拉近一點點：不會被地形起伏吃掉，也不用浮在半空
       gl_Position = projectionMatrix * mv; }`,
   fragmentShader: `uniform float uTime, uPeriod, uBlend; uniform vec3 uColor; varying float vU, vAlong, vKind;
-    float chev(float per){ float f = fract(vAlong / per - uTime * .45) + abs(vU) * .2; return smoothstep(.34, .4, f) * (1.0 - smoothstep(.56, .62, f)); }
+    // 方向箭頭：細細的 V 形，尖端指向前進方向，沿路慢慢往前流動
+    float chev(float per){ float f = fract(vAlong / per - uTime * .2), au = abs(vU) / .56, d = abs(f - .5 + au * .17); return (1.0 - smoothstep(.04, .07, d)) * (1.0 - smoothstep(.82, 1.0, au)); }
     void main(){ float au = abs(vU), aa = fwidth(vU) * 1.4; float edge = 1.0 - smoothstep(1.0 - aa, 1.0, au);
       vec3 col = mix(uColor, uColor * .38, smoothstep(.66 - aa, .66, au));           // 深色描邊
       col = mix(col, vec3(1.0), (1.0 - smoothstep(.5, .56, au)) * .12);
       float alpha = edge;
       if(vKind > .5){ float d = fract(vAlong / (uPeriod * .55) - uTime * .25); alpha *= smoothstep(.0, .06, d) * (1.0 - smoothstep(.5, .56, d)); col = mix(col, vec3(1.0), .35); }
-      else { float c = mix(chev(uPeriod), chev(uPeriod * 2.0), uBlend) * step(au, .52); col = mix(col, vec3(1.0, .99, .95), c * .92); }
+      else { float c = mix(chev(uPeriod), chev(uPeriod * 2.0), uBlend); col = mix(col, vec3(1.0, .99, .95), c * .82); }
       gl_FragColor = vec4(col, alpha * .97);
       #include <colorspace_fragment>
     }` }));
@@ -427,11 +430,28 @@ function ribbon(parts) {
 }
 function addRoute(d, di) { for (let i = 0; i < d.stops.length - 1; i++) { const seg = segment(d.stops[i].s, d.stops[i + 1].s); if (!seg) continue; const g = ribbon(seg.parts); if (!g) continue;
   const m = new THREE.Mesh(g, routeMats[di]); m.frustumCulled = false; m.renderOrder = 3 + di * .01; routeGroup.add(m); } }
+/** 單日檢視時，有一台機車沿著當天的路線一站一站騎；搭船的那一段換成交通船 */
+let rider = null; const riderObj = { bike: null, boat: null };
+function buildRider() { rider = null; if (riderObj.bike) riderObj.bike.visible = riderObj.boat.visible = false; if (isOverview()) return;
+  const d = day(), pts = [], kind = [], len = [0], stops = [];
+  for (let i = 0; i < d.stops.length - 1; i++) { const seg = segment(d.stops[i].s, d.stops[i + 1].s); if (!seg) continue;
+    for (const part of seg.parts) for (const [x, z] of part.pts) { const n = pts.length; if (n) { const l = Math.hypot(x - pts[n - 1][0], z - pts[n - 1][1]); if (l < .01) continue; len.push(len[n - 1] + l); } pts.push([x, z]); kind.push(part.kind ? 1 : 0); }
+    stops.push(len[len.length - 1]); }
+  if (pts.length > 1) rider = { pts, kind, len, stops, total: len[len.length - 1], u: 0, i: 0, s: 0, wait: 1.2, yaw: null }; }
+function updateRider(dt) { const r = rider, { bike, boat } = riderObj; if (!r || !bike || state.g3d) return;
+  if (r.wait > 0) r.wait -= dt; else r.u += dt * (r.kind[Math.min(r.i + 1, r.kind.length - 1)] ? clamp(cam.dist * .16, 5, 60) : clamp(cam.dist * .055, 1.1, 14));
+  if (r.s < r.stops.length && r.u >= r.stops[r.s]) { r.u = r.stops[r.s]; r.s++; r.wait = r.s === r.stops.length ? 2.5 : .9; }                 // 每一站停一下
+  if (r.u >= r.total && r.wait <= 0) { r.u = 0; r.i = 0; r.s = 0; r.wait = 1.2; r.yaw = null; }
+  while (r.i < r.len.length - 2 && r.len[r.i + 1] < r.u) r.i++;
+  const a = r.pts[r.i], b = r.pts[r.i + 1], f = clamp((r.u - r.len[r.i]) / Math.max(r.len[r.i + 1] - r.len[r.i], 1e-4), 0, 1), x = a[0] + (b[0] - a[0]) * f, z = a[1] + (b[1] - a[1]) * f, sea = r.kind[r.i + 1] === 1;
+  let yaw = Math.atan2(-(b[1] - a[1]), b[0] - a[0]); if (r.yaw != null) { let dy = yaw - r.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); yaw = r.yaw + dy * Math.min(1, dt * 7); } r.yaw = yaw;
+  const o = sea ? boat : bike; bike.visible = !sea; boat.visible = sea; o.position.set(x, sea ? .1 : Math.max(heightAt(x, z), 0) + .05, z); o.rotation.y = yaw;
+  if (!sea && r.wait <= 0) for (const w of bike.userData.wheels) w.rotation.z -= dt * 14; }
 function rebuildRoute() {
   routeGroup.traverse(o => o.geometry && o.geometry.dispose()); routeGroup.clear(); const ov = isOverview();
   routeMats.forEach((m, i) => { m.uniforms.uOff.value = ov ? .75 + i * .42 : 0; });       // 總覽：每天的線靠右錯開，來回、不同天都看得到
   if (ov) state.days.forEach((d, i) => addRoute(d, i)); else addRoute(day(), state.active);
-  routeU.uHalf.value = ov ? 2.6 : 4.6; renderStats();
+  routeU.uHalf.value = ov ? 2.6 : 4.6; renderStats(); buildRider();
 }
 
 /* =====================================================================
@@ -465,6 +485,9 @@ function rebuildModels() { shadowDirty = true;
   // 交通船：沿 OSM 的東琉線航線來回，船尾拖著航跡
   for (let i = 0; i < 2; i++) { const f = castAll(ferryBoat(9)), wake = new THREE.Mesh(new THREE.PlaneGeometry(5, 26, 1, 1), wakeMat); wake.rotation.x = -Math.PI / 2; wake.rotation.z = Math.PI / 2; wake.position.set(-15.5, .02, 0); wake.renderOrder = 2.5; f.add(wake);
     modelGroup.add(f); animated.push({ type: 'ferry', o: f, ph: i * .5 }); scaled.push({ o: f, k: 1.15, far: 320, min: .28 }); }
+  // 行程機車／行程船（位置由 updateRider 控制）
+  riderObj.bike = castAll(scooter()); riderObj.boat = castAll(ferryBoat(9)); riderObj.bike.visible = riderObj.boat.visible = false; modelGroup.add(riderObj.bike, riderObj.boat);
+  scaled.push({ o: riderObj.bike, k: 5.5, far: 520, min: .03 }, { o: riderObj.boat, k: 1.3, far: 320, min: .28 });
 }
 const ferryCurve = () => ferryCurve.c || (ferryCurve.c = new THREE.CatmullRomCurve3(FERRY.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'centripetal'));
 
@@ -490,6 +513,7 @@ const _v = new THREE.Vector3();
 function declutter() {
   const placed = [], W = innerWidth, H = innerHeight; const list = [...markers].sort((a, b) => (b.s.id === state.hovered) - (a.s.id === state.hovered) || b.prio - a.prio);
   for (const m of list) { if (!m.w) { m.el.classList.remove('mini'); m.w = m.el.offsetWidth; m.h = m.el.offsetHeight; if (!m.w) continue; }
+    if (street.on && (m.lab.position.x - street.x) ** 2 + (m.lab.position.z - street.z) ** 2 > 60 * 60) { m.el.classList.add('gone'); continue; }
     _v.copy(m.lab.position).project(camera); if (_v.z > 1 || _v.z < -1) continue; const x = (_v.x * .5 + .5) * W, y = (-_v.y * .5 + .5) * H;
     const full = [x - m.w / 2 - 3, y - m.h - 2, x + m.w / 2 + 3, y + 2], mini = [x - 13, y - 34, x + 13, y + 2], hit = r => placed.some(p => r[0] < p[2] && r[2] > p[0] && r[1] < p[3] && r[3] > p[1]);
     const small = hit(full); m.el.classList.toggle('mini', small); m.el.classList.toggle('gone', small && m.prio < 50 && hit(mini)); placed.push(small ? mini : full); }
@@ -504,13 +528,14 @@ cam.set({ x: 0, z: 0, dist: 2600, theta: -.5, phi: .35 }); cam.apply();
 let flyTween = null;
 cam.onStart = () => { if (flyTween) { flyTween.kill(); flyTween = null; } if (state.cine) stopCine(); };
 function flyTo(t, dist, { theta, phi, dur = 1.5, ease = 'power3.inOut' } = {}) {
-  if (flyTween) flyTween.kill(); const s = cam.get(); let th = theta ?? s.theta; th = s.theta + ((((th - s.theta) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
+  if (street.on) exitStreet(true); if (flyTween) flyTween.kill(); const s = cam.get(); let th = theta ?? s.theta; th = s.theta + ((((th - s.theta) % (Math.PI * 2)) + Math.PI * 3) % (Math.PI * 2) - Math.PI);
   cam.vel.set(0, 0, 0); cam.zoomGoal = null;
   return (flyTween = gsap.to(s, { x: t.x, z: t.z, dist: clamp(dist, cam.minDist, cam.maxDist), theta: th, phi: phi ?? s.phi, duration: dur, ease, onUpdate: () => cam.set(s), onComplete: () => { flyTween = null; } }));
 }
 /** 把一群點放進畫面（會避開側欄／底部抽屜） */
 function flyToPoints(pts, opt = {}) { if (!pts.length) return;
-  const mobile = innerWidth <= 760, open = !panel.classList.contains('collapsed') && !state.cine, left = state.cine ? 0 : (mobile ? 64 : 100) + (!mobile && open ? 362 : 0), bottom = state.cine ? 0 : mobile ? (open ? Math.min(innerHeight * .5, 460) : 70) : 0, top = state.cine ? 0 : 70;
+  const rail = $('#rail'), bar = $('#topbar'), mobile = compact(), open = !panel.classList.contains('collapsed') && !state.cine;      // 被 UI 擋住的範圍直接量 DOM，各種螢幕尺寸都準
+  const left = state.cine ? 0 : (!mobile && open ? panel.offsetLeft + panel.offsetWidth : rail.offsetLeft + rail.offsetWidth) + 8, bottom = state.cine ? 0 : mobile ? (open ? panel.offsetHeight : 66) : 0, top = state.cine ? 0 : bar.offsetTop + bar.offsetHeight + 6;
   const uw = innerWidth - left, uh = innerHeight - top - bottom, vf = camera.fov * Math.PI / 180, th = opt.theta ?? cam.theta, ph = opt.phi ?? clamp(cam.phi, .5, 1.0);
   // 以鏡頭的左右／前後兩個方向量出這群點的範圍，再算出剛好塞進「沒被面板擋住的區域」的距離
   const rx = Math.cos(th), rz = -Math.sin(th), fx = -Math.sin(th), fz = -Math.cos(th); let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
@@ -634,7 +659,7 @@ $('#lbPrev').onclick = e => { e.stopPropagation(); lbStep(-1); }; $('#lbNext').o
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 $('#lbClose').onclick = () => $('#lb').classList.remove('open'); $('#lb').addEventListener('click', e => { if (e.target.id === 'lb') $('#lb').classList.remove('open'); });
 addEventListener('keydown', e => { const lbOpen = $('#lb').classList.contains('open');
-  if (e.key === 'Escape') { if (state.cine) stopCine(); else if (lbOpen) $('#lb').classList.remove('open'); else closeModal(); }
+  if (e.key === 'Escape') { if (placing) setPlacing(false); if (state.cine) stopCine(); else if (street.on && !lbOpen && !$('#modal').classList.contains('open')) exitStreet(); else if (lbOpen) $('#lb').classList.remove('open'); else closeModal(); }
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const d = e.key === 'ArrowLeft' ? -1 : 1; if (lbOpen) lbStep(d); else if ($('#modal').classList.contains('open')) { const sl = $('#slides'); sl && sl.scrollBy({ left: d * sl.clientWidth, behavior: 'smooth' }); } } });
 
 /* =====================================================================
@@ -644,11 +669,11 @@ function pick(e, r = TOUCH ? 34 : 22) { let best = null, bd = r * r; for (const 
   const d = ((_v.x * .5 + .5) * innerWidth - e.clientX) ** 2 + ((-_v.y * .5 + .5) * innerHeight - e.clientY) ** 2; if (d < bd) { bd = d; best = s.id; } } return best; }
 let down = null;
 canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, t: performance.now() }; });
-canvas.addEventListener('pointerup', e => { if (!down) return; const mv = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t; down = null; if (mv < 6 && dt < 500 && !state.cine) { const id = pick(e); if (id) selectSpot(id, true); } });
-canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !cam.busy) setHover(pick(e)); });
-function togglePanel(force) { const c = force ?? !panel.classList.contains('collapsed'); panel.classList.toggle('collapsed', c); document.body.classList.toggle('pc', c); $('#btnCollapse').textContent = innerWidth <= 760 ? (c ? '︿' : '﹀') : (c ? '›' : '‹'); }
+canvas.addEventListener('pointerup', e => { if (!down) return; const mv = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t; down = null; if (mv < 6 && dt < 500 && !state.cine) { const id = placing ? null : pick(e); if (id) selectSpot(id, true); else if (placing) dropPeg(e.clientX, e.clientY); else if (street.on) streetClick(e.clientX, e.clientY); } });
+canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !cam.busy && !sdrag) setHover(pick(e)); });
+function togglePanel(force) { const c = force ?? !panel.classList.contains('collapsed'); panel.classList.toggle('collapsed', c); document.body.classList.toggle('pc', c); $('#btnCollapse').textContent = compact() ? (c ? '︿' : '﹀') : (c ? '›' : '‹'); }
 $('#btnCollapse').onclick = e => { e.stopPropagation(); togglePanel(); }; $('#openPanel').onclick = () => togglePanel(false);
-$('#ph').addEventListener('click', e => { if (innerWidth <= 760 && panel.classList.contains('collapsed') && !e.target.closest('button')) togglePanel(false); });
+$('#ph').addEventListener('click', e => { if (compact() && panel.classList.contains('collapsed') && !e.target.closest('button')) togglePanel(false); });
 $('#optShort').onclick = () => optimize('short'); $('#optCW').onclick = () => optimize('cw'); $('#optCCW').onclick = () => optimize('ccw');
 $('#optReset').onclick = () => { state.days[state.active] = clone(ITINERARY[state.active]); state.cursor = 0; refresh(); toast('已還原這一天的原始行程'); };
 const islandPts = () => COAST.map(([x, z]) => new THREE.Vector3(x, 0, z));
@@ -656,7 +681,17 @@ $('#btnIsland').onclick = () => flyToPoints(islandPts(), { phi: .85 });
 $('#btnDonggang').onclick = () => flyToPoints(SPOTS.filter(s => s.mainland).map(s => s.pos), { phi: .85 });
 $('#btnDay').onclick = () => flyToDay();
 $('#zIn').onclick = () => cam.zoomBy(.6); $('#zOut').onclick = () => cam.zoomBy(1 / .6);
-$('#compass').onclick = () => flyTo(cam.target, cam.dist, { theta: 0, dur: .7 });
+// 旋轉：⟲／⟳ 點一下轉 45°、按住持續轉；指北針可以直接拖著轉，點一下轉回北方朝上
+for (const [id, dir] of [['#rotL', -1], ['#rotR', 1]]) { const b = $(id); let t0 = 0;
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); t0 = performance.now(); cam.onStart && cam.onStart(); cam.spin = dir * 1.5; });
+  const end = () => { if (!cam.spin) return; cam.spin = 0; if (performance.now() - t0 < 260) flyTo(cam.target, cam.dist, { theta: cam.theta + dir * Math.PI / 4, dur: .45, ease: 'power2.out' }); };
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, end); }
+{ const c = $('#compass'); let d = null, dragged = false;
+  c.addEventListener('pointerdown', e => { const r = c.getBoundingClientRect(); d = { cx: r.left + r.width / 2, cy: r.top + r.height / 2, x: e.clientX, y: e.clientY, a: null, on: false }; dragged = false; c.setPointerCapture(e.pointerId); });
+  c.addEventListener('pointermove', e => { if (!d) return; if (!d.on && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) { d.on = dragged = true; cam.onStart && cam.onStart(); }
+    if (!d.on) return; const a = Math.atan2(e.clientY - d.cy, e.clientX - d.cx); if (d.a != null) { let da = a - d.a; if (da > Math.PI) da -= Math.PI * 2; else if (da < -Math.PI) da += Math.PI * 2; cam.theta += da; } d.a = a; });
+  for (const t of ['pointerup', 'pointercancel']) c.addEventListener(t, () => { d = null; });
+  c.onclick = () => { if (dragged) { dragged = false; return; } flyTo(cam.target, cam.dist, { theta: 0, dur: .7 }); }; }
 $('#btnTilt').onclick = () => flyTo(cam.target, cam.dist, { phi: cam.phi > .3 ? 0 : 1.05, dur: .8 });
 
 /* =====================================================================
@@ -698,7 +733,7 @@ $('#chkG3d').onchange = e => setG3D(e.target.checked);
 let cineRun = 0;
 const sleep = (ms, run) => new Promise(r => { const t0 = performance.now(); (function w() { if (run !== cineRun || performance.now() - t0 >= ms) r(); else requestAnimationFrame(w); })(); });
 function subtitle(a, b) { const el = $('#cineSub'); el.classList.remove('show'); setTimeout(() => { el.innerHTML = a ? `<b>${esc(a)}</b>${b ? `<span>${esc(b)}</span>` : ''}` : ''; if (a) el.classList.add('show'); }, 260); }
-async function startCine() {
+async function startCine() { if (street.on) exitStreet(true);
   if (state.cine) return stopCine(); const run = ++cineRun; state.cine = true; document.body.classList.add('cine'); closeModal(); $('#settings').classList.remove('open'); declutter.dirty = true;
   const orbit = async (t, dist, phi, sweep, ms) => { const th = cam.theta; flyTween = gsap.to({}, { duration: .01 }); await flyTo(t, dist, { phi, theta: th + sweep * .25, dur: 2.6, ease: 'power2.inOut' }); if (run !== cineRun) return;
     await new Promise(res => { flyTween = flyTo(t, dist * .9, { phi: phi + .04, theta: cam.theta + sweep, dur: ms / 1000, ease: 'none' }); flyTween.eventCallback('onComplete', () => { flyTween = null; res(); }); const chk = () => { if (run !== cineRun) res(); else if (flyTween) requestAnimationFrame(chk); }; chk(); }); };
@@ -712,6 +747,78 @@ async function startCine() {
 }
 function stopCine(done) { if (!state.cine) return; cineRun++; state.cine = false; document.body.classList.remove('cine'); subtitle(''); setHover(null); if (flyTween) { flyTween.kill(); flyTween = null; } declutter.dirty = true; if (done) flyToDay(); }
 $('#btnCine').onclick = startCine; $('#cineExit').onclick = () => stopCine(true);
+
+/* =====================================================================
+ * 14b. 街景模式：把小人拖到地圖上 → 站在路上用第一人稱看這個 3D 世界；另可開啟官方 Google 街景（真實照片）
+ * ===================================================================== */
+const EYE = .3, FOV_MAP = camera.fov, FOV_STREET = 62;
+const street = { on: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, node: -1, tl: null };
+let placing = false, sdrag = null;
+/** 螢幕座標 → 地表上的點（沿視線往前走，碰到地形或海面為止） */
+function groundAt(cx, cy) { const r = canvas.getBoundingClientRect(), o = new THREE.Vector3(), d = new THREE.Vector3((cx - r.left) / r.width * 2 - 1, -(cy - r.top) / r.height * 2 + 1, .5);
+  camera.updateMatrixWorld(); d.unproject(camera); o.copy(camera.position); d.sub(o).normalize(); if (d.y > -.01) return null;
+  let t = 0; for (let i = 0; i < 400; i++) { const px = o.x + d.x * t, py = o.y + d.y * t, pz = o.z + d.z * t, h = Math.max(heightAt(px, pz), 0); if (py - h < .02) return new THREE.Vector3(px, h, pz); t += Math.max((py - h) * .6, .05); if (t > 9000) break; }
+  return null; }
+let roadMesh = null;
+function buildRoadMesh() { const cv = document.createElement('canvas'); cv.width = 128; cv.height = 256; const g = cv.getContext('2d');
+  for (let y = 0; y < 256; y++) for (let x = 0; x < 128; x++) { const v = 80 + (hash(x, y) * 20 | 0); g.fillStyle = `rgb(${v},${v + 1},${v + 4})`; g.fillRect(x, y, 1, 1); }
+  g.fillStyle = 'rgba(245,245,238,.9)'; for (const x of [3, 58, 67, 122]) g.fillRect(x, 0, 3, 256); g.fillStyle = 'rgba(244,196,64,.95)'; g.fillRect(30, 0, 3, 128);     // 左半：有中線；右半：只有邊線
+  const tex = new THREE.CanvasTexture(cv); tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const pos = [], uv = [], idx = [], W = [8, 6, 4.2, 2.2], STEP = 10;
+  const add = (line, c) => { const hw = W[c] / 2 / U, u0 = c < 2 ? 0 : .5, pts = []; let along = 0;
+    for (let i = 0; i + 3 < line.length; i += 2) { const ax = line[i] / U, az = line[i + 1] / U, bx = line[i + 2] / U, bz = line[i + 3] / U, l = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(l * U / STEP));
+      for (let k = i ? 1 : 0; k <= n; k++) pts.push([ax + (bx - ax) * k / n, az + (bz - az) * k / n]); }
+    if (pts.length < 2) return; const base = pos.length / 3;
+    pts.forEach((q, i) => { const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)]; let dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; if (i) along += Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]);
+      const y = Math.max(heightAt(q[0], q[1]), 0) + .012; for (const sd of [-1, 1]) { const x = q[0] - dz * hw * sd, z = q[1] + dx * hw * sd; pos.push(x, Math.max(y, Math.max(heightAt(x, z), 0) + .012), z); uv.push(u0 + (sd > 0 ? .5 : 0), along * U / 12); }
+      if (i) { const o = base + i * 2; idx.push(o - 2, o - 1, o, o - 1, o + 1, o); } }); };
+  for (let c = 3; c >= 0; c--) { for (const l of GEO.roads[c] || []) add(l, c); for (const l of GEO.dgRoads[c] || []) add(l, c); }                   // 小路先畫，大路蓋在上面
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+  roadMesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: tex, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })); roadMesh.renderOrder = 1; roadMesh.receiveShadow = true; roadMesh.frustumCulled = false; roadMesh.visible = false; scene.add(roadMesh); }
+const streetNode = (x, z) => nearestNode(x, z, inRect(DG_RECT, x, z) ? 1 : 0);
+function streetUI() { let best = null, bd = 45 * 45; for (const sp of SPOTS) { const d = (sp.pos.x - street.x) ** 2 + (sp.pos.z - street.z) ** 2; if (d < bd) { bd = d; best = sp; } }
+  $('#stWhere').textContent = best ? best.name.replace(/（.*?）/g, '') + ' 附近' : inRect(DG_RECT, street.x, street.z) ? '東港街道' : '小琉球街道';
+  const ll = toLatLon(street.x, street.z), hd = ((-street.yaw * 180 / Math.PI) % 360 + 360) % 360;          // Google 官方的 Maps URL（不需要金鑰）
+  $('#stG').href = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll.lat.toFixed(6)},${ll.lon.toFixed(6)}&heading=${hd.toFixed(0)}`; }
+function enterStreet(x, z, yaw) { const n = streetNode(x, z); if (n < 0 || Math.hypot(RG.x[n] - x, RG.z[n] - z) > 60) { toast('這附近沒有道路。請把小人放在小琉球或東港的路上'); return false; }
+  if (state.cine) stopCine(); setPlacing(false); closeModal(); const tx = RG.x[n], tz = RG.z[n], go = () => {
+    Object.assign(street, { on: true, x: tx, z: tz, y: Math.max(heightAt(tx, tz), 0) + EYE, yaw: yaw ?? cam.theta, pitch: -.04, node: n }); cam.enabled = false; cam.vel.set(0, 0, 0); cam.zoomGoal = null; cam.spin = 0;
+    if (!roadMesh) buildRoadMesh(); roadMesh.visible = true; camera.fov = FOV_STREET; camera.updateProjectionMatrix(); document.body.classList.add('street'); shadowDirty = true; declutter.dirty = true; streetUI();
+    if (!enterStreet.hinted) { enterStreet.hinted = true; toast(TOUCH ? '拖曳環顧四周・點一下路面往前走' : '拖曳環顧四周・點路面或按 ↑ 往前走・Esc 離開'); } };
+  if (street.on) { go(); return true; }
+  flyTo({ x: tx, z: tz }, 14, { phi: 1.32, dur: .9, ease: 'power2.in' }).then(go); return true; }
+function exitStreet(silent) { if (!street.on) return; street.tl && street.tl.kill(); street.tl = null; street.on = false; sdrag = null; cam.enabled = true; if (roadMesh) roadMesh.visible = false; camera.fov = FOV_MAP; camera.updateProjectionMatrix(); document.body.classList.remove('street');
+  cam.set({ x: street.x, z: street.z, dist: 14, theta: street.yaw, phi: 1.3 }); cam.apply(); shadowDirty = true; declutter.dirty = true;
+  if (!silent) flyTo({ x: street.x, z: street.z }, 70, { phi: 1.0, dur: 1.1, ease: 'power2.out' }); }
+/** 沿著一串點滑過去（像 Google 街景按箭頭） */
+function streetMove(path) { street.tl && street.tl.kill(); const tl = gsap.timeline({ onComplete: () => { street.tl = null; street.node = streetNode(street.x, street.z); streetUI(); } }); let px = street.x, pz = street.z;
+  path.forEach(([x, z], i) => { const l = Math.hypot(x - px, z - pz); tl.to(street, { x, z, duration: clamp(l / 9, .12, 1.6), ease: path.length === 1 ? 'power2.inOut' : i === 0 ? 'power1.in' : i === path.length - 1 ? 'power1.out' : 'none' }); px = x; pz = z; }); street.tl = tl; }
+/** 往視線方向沿道路前進幾個路口節點（約 45 m） */
+function streetForward(dir = 1) { const fx = -Math.sin(street.yaw) * dir, fz = -Math.cos(street.yaw) * dir, path = []; let n = streetNode(street.x, street.z), px = street.x, pz = street.z, prev = -1;
+  for (let k = 0; k < 4 && n >= 0; k++) { let best = -1, bs = .25; for (const [v] of RG.adj[n]) { if (v === prev) continue; const dx = RG.x[v] - px, dz = RG.z[v] - pz, l = Math.hypot(dx, dz) || 1, sc = (dx * fx + dz * fz) / l; if (sc > bs) { bs = sc; best = v; } }
+    if (best < 0) break; path.push([RG.x[best], RG.z[best]]); prev = n; n = best; px = RG.x[n]; pz = RG.z[n]; }
+  if (path.length) streetMove(path); else toast('這個方向沒有路，轉個方向再試'); }
+function streetClick(cx, cy) { const p = groundAt(cx, cy); if (!p) return; const d = Math.hypot(p.x - street.x, p.z - street.z); if (d > 60) { toast('太遠了，點近一點的路面'); return; }
+  if (heightAt(p.x, p.z) < .05 && !(inRect(DG_RECT, p.x, p.z) && maskAt(p.x, p.z) > .5)) { toast('那裡是海，走不過去'); return; } streetMove([[p.x, p.z]]); }
+function setPlacing(on) { placing = on; document.body.classList.toggle('placing', on); $('#peg').classList.toggle('on', on); if (on) toast('點一下地圖上想看街景的位置（再按一次小人取消）'); }
+function dropPeg(cx, cy) { const p = groundAt(cx, cy); setPlacing(false); if (!p) { toast('請把小人放在地面上'); return; } enterStreet(p.x, p.z); }
+{ const peg = $('#peg'), ghost = $('#pegGhost'); let d = null;
+  peg.addEventListener('pointerdown', e => { e.preventDefault(); peg.setPointerCapture(e.pointerId); d = { x: e.clientX, y: e.clientY, moved: false }; });
+  peg.addEventListener('pointermove', e => { if (!d) return; if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) { d.moved = true; setPlacing(false); document.body.classList.add('pegdrag'); }
+    if (d.moved) ghost.style.transform = `translate(${e.clientX}px,${e.clientY}px)`; });
+  const up = e => { if (!d) return; const moved = d.moved; d = null; document.body.classList.remove('pegdrag'); if (e.type !== 'pointerup') return;
+    if (!moved) { setPlacing(!placing); return; } const el = document.elementFromPoint(e.clientX, e.clientY); if (el === canvas || (el && el.closest('.mk'))) dropPeg(e.clientX, e.clientY); else toast('把小人拖到地圖上再放開'); };
+  peg.addEventListener('pointerup', up); peg.addEventListener('pointercancel', up); }
+// 街景中的操作：拖曳環顧、滾輪拉近拉遠（改視角寬度）、方向鍵
+canvas.addEventListener('pointerdown', e => { if (street.on) { sdrag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture?.(e.pointerId); } });
+canvas.addEventListener('pointermove', e => { if (!street.on || !sdrag) return; const k = .0046 * camera.fov / FOV_STREET; street.yaw += (e.clientX - sdrag.x) * k; street.pitch = clamp(street.pitch + (e.clientY - sdrag.y) * k, -1.1, 1.15); sdrag.x = e.clientX; sdrag.y = e.clientY; });
+for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { if (sdrag) { sdrag = null; if (street.on) streetUI(); } });
+canvas.addEventListener('wheel', e => { if (!street.on) return; e.preventDefault(); camera.fov = clamp(camera.fov + Math.sign(e.deltaY) * 4, 28, 78); camera.updateProjectionMatrix(); }, { passive: false });
+addEventListener('keydown', e => { if (!street.on || /INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) return; const k = e.key.toLowerCase();
+  if (k === 'arrowup' || k === 'w') { streetForward(1); e.preventDefault(); } else if (k === 'arrowdown' || k === 's') { streetForward(-1); e.preventDefault(); }
+  else if (k === 'arrowleft' || k === 'a') { gsap.to(street, { yaw: street.yaw + .5, duration: .3, onComplete: streetUI }); e.preventDefault(); } else if (k === 'arrowright' || k === 'd') { gsap.to(street, { yaw: street.yaw - .5, duration: .3, onComplete: streetUI }); e.preventDefault(); } });
+$('#stL').onclick = () => gsap.to(street, { yaw: street.yaw + Math.PI / 4, duration: .4, onComplete: streetUI }); $('#stR').onclick = () => gsap.to(street, { yaw: street.yaw - Math.PI / 4, duration: .4, onComplete: streetUI });
+$('#stF').onclick = () => streetForward(1); $('#stX').onclick = () => exitStreet(); $('#stG').addEventListener('pointerdown', streetUI);
 
 /* =====================================================================
  * 15. 後製（光暈、暗角、輕微調色）— 載入失敗或效能不足就自動關掉
@@ -746,10 +853,14 @@ async function initPost() {
 const clock = new THREE.Clock(), compass = $('#compass svg'); let frame = 0, slow = 0, perfN = 0, perfT = performance.now(), fpsNow = 60, ready = false;
 function loop() {
   requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .1), t = clock.elapsedTime; frame++;
-  cam.update(dt); const pxw = 2 * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
-  camera.near = clamp(cam.dist * .02, .3, 30); camera.far = 26000; camera.updateProjectionMatrix();
-  skyDome.position.copy(camera.position); skyUniforms.uTime.value = t; waterMat.uniforms.uPx.value = pxw; routeU.uTime.value = t; routeU.uPx.value = pxw;
-  const per = Math.log2(Math.max(routeU.uHalf.value * cam.dist * pxw, .2) * 9); routeU.uPeriod.value = 2 ** Math.floor(per); routeU.uBlend.value = sstep(.55, 1, per - Math.floor(per));
+  const pxw = 2 * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
+  if (street.on) { const gy = Math.max(heightAt(street.x, street.z), 0); street.y += (gy + EYE - street.y) * Math.min(1, dt * 9); const cp = Math.cos(street.pitch);
+    camera.position.set(street.x, street.y, street.z); camera.up.set(0, 1, 0); camera.lookAt(street.x - Math.sin(street.yaw) * cp, street.y + Math.sin(street.pitch), street.z - Math.cos(street.yaw) * cp);
+    cam.target.set(street.x, gy, street.z); cam.theta = street.yaw; cam.dist = 30; camera.near = .06; camera.far = 26000; camera.updateProjectionMatrix(); camera.updateMatrixWorld(); }
+  else { cam.update(dt); camera.near = clamp(cam.dist * .02, .3, 30); camera.far = 26000; camera.updateProjectionMatrix(); }
+  updateRider(dt);
+  skyDome.position.copy(camera.position); skyUniforms.uTime.value = t; waterMat.uniforms.uPx.value = pxw; routeU.uTime.value = t; routeU.uPx.value = pxw; routeU.uMinW.value = street.on ? .07 : .2;
+  const per = Math.log2((street.on ? .07 : Math.max(routeU.uHalf.value * cam.dist * pxw, .2)) * 9); routeU.uPeriod.value = 2 ** Math.floor(per); routeU.uBlend.value = sstep(.55, 1, per - Math.floor(per));
   // 陰影範圍跟著鏡頭走：靠近時陰影更細
   // 陰影範圍跟著鏡頭走，但只有「移動超過範圍的 1/5、縮放變化超過 25%、或場景內容換了」才重算（每格重算要多花約 15 ms）
   { const sr = clamp(cam.dist * .9, 70, 800), k = shadowKey, moved = Math.hypot(cam.target.x - k.x, cam.target.z - k.z);
@@ -784,7 +895,7 @@ function loop() {
       if (composer) composer = null; else if (treeLod > .5 && treeMesh) { treeLod = .5; treeMesh.count = Math.round(treeFull * treeLod); shadowDirty = true; }
       else if (pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - .5); renderer.setPixelRatio(pixelRatio); } } } } }
 }
-function resize() { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight); if (composer) composer.setSize(innerWidth, innerHeight); markers.forEach(m => m.w = 0); declutter.dirty = true; }
+function resize() { togglePanel(panel.classList.contains('collapsed')); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labelRenderer.setSize(innerWidth, innerHeight); if (composer) composer.setSize(innerWidth, innerHeight); markers.forEach(m => m.w = 0); declutter.dirty = true; }
 addEventListener('resize', resize);
 
 async function init() {
@@ -796,13 +907,13 @@ async function init() {
   P.island = makePatch('island', IS_RECT, MOBILE ? 260 : 400, MOBILE ? 260 : 400, islandY, true);
   P.region.setCanvas(paintRegion(), 'vector'); P.donggang.setCanvas(paintDonggang(), 'vector'); P.island.setCanvas(paintIsland(), 'vector');
   buildGraph(); placeSpots(); buildBuildings(); buildTrees(); onIslandTexture(); rebuildModels(); renderRail(); refresh(); updateAttr();
-  if (innerWidth <= 760) togglePanel(true);
+  if (compact() || shortScreen()) togglePanel(true);
   ready = true; loop();
   const l = $('#loading'); l.style.opacity = 0; setTimeout(() => l.remove(), 900);
   flyToDay({ theta: -.5, phi: .92, dur: 3.4, ease: 'power2.inOut' });          // 開場：從高空緩緩降到全島
   initPost();
   loadImagery().then(ok => { if (!ok) toast('連不到衛星圖磚，目前顯示內建的向量地圖（道路與地形仍是真實資料）'); else { let on = false; try { on = !!localStorage.getItem(LS_G3D) && !!getKey(); } catch (e) {} if (on) { $('#chkG3d').checked = true; setG3D(true); } } });
-  if (!localStorage.getItem('xlq3d-hint')) { setTimeout(() => toast(TOUCH ? '單指拖曳移動・雙指縮放／旋轉・雙指上下滑調整視角' : '左鍵拖曳移動・滾輪縮放・右鍵拖曳旋轉視角'), 3800); try { localStorage.setItem('xlq3d-hint', '1'); } catch (e) {} }
+  if (!localStorage.getItem('xlq3d-hint')) { setTimeout(() => toast(TOUCH ? '單指拖曳移動・雙指縮放／旋轉・右下角 ⟲ ⟳ 也能轉' : '左鍵拖曳移動・滾輪縮放・右鍵拖曳或右下角 ⟲ ⟳ 旋轉'), 3800); try { localStorage.setItem('xlq3d-hint', '1'); } catch (e) {} }
 }
-window.__xlq = { state, SPOTS, segment, cam, P, animated, renderer, scene, water, get treeMesh() { return treeMesh; }, get buildingMesh() { return buildingMesh; }, get post() { return !!composer; }, get perf() { return { fps: Math.round(fpsNow), post: !!composer, treeLod, pixelRatio }; }, set post(v) { if (!v) composer = null; }, toLocal, openModal, setDay, flyTo, startCine, stopCine, get ready() { return ready; }, get g3d() { return g3d; } };
+window.__xlq = { state, SPOTS, segment, cam, P, animated, renderer, scene, water, get treeMesh() { return treeMesh; }, get buildingMesh() { return buildingMesh; }, get post() { return !!composer; }, get perf() { return { fps: Math.round(fpsNow), post: !!composer, treeLod, pixelRatio }; }, set post(v) { if (!v) composer = null; }, toLocal, openModal, setDay, flyTo, startCine, stopCine, street, enterStreet, exitStreet, streetForward, get rider() { return rider; }, riderObj, get ready() { return ready; }, get g3d() { return g3d; } };
 init().catch(err => { console.error(err); const m = $('#loadMsg'); if (m) m.textContent = '載入失敗：' + err.message + '（請用 http:// 開啟，不能直接點兩下開檔案）'; });

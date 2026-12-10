@@ -8,7 +8,8 @@
 */
 :root{--deep:#0b2a4a;--deep-2:#061a2e;--coral:#ff7a59;--coral-2:#ffa184;--sand:#f3e9d7;--sea:#36c5c9;--ml:#4b8bd6;
   --glass:rgba(9,33,58,.64);--line:rgba(255,255,255,.16);--text:#f8f4ec;--muted:#b9c9d9;--rail:84px;
-  --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px)}
+  --panel:350px;--sheet:min(46vh,440px);--top:74px;
+  --st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px)}
 *{box-sizing:border-box;margin:0;padding:0;min-width:0}
 html,body{width:100%;height:100%;overflow:hidden;background:var(--deep-2);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
@@ -31,15 +32,15 @@ a{color:var(--coral-2)}
 .ri.map.active{background:var(--coral)}
 .rsep{height:1px;background:var(--line);margin:2px 8px}
 /* ---------- 頂部列 ---------- */
-#topbar{position:fixed;top:calc(10px + var(--st));left:calc(var(--rail) + 20px + var(--sl));right:10px;display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:18px;z-index:20}
+#topbar{position:fixed;top:calc(10px + var(--st));left:calc(var(--rail) + 20px + var(--sl));right:calc(10px + var(--sr));display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:18px;z-index:20}
 #topbar h1{font-size:15px;font-weight:700;white-space:nowrap;line-height:1.25;flex:1;overflow:hidden;text-overflow:ellipsis}
 #topbar h1 small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
 .tb{flex:none;padding:7px 11px;border-radius:12px;font-size:13px;background:rgba(255,255,255,.1);min-height:36px;white-space:nowrap}
 .tb.on{background:var(--sea);color:#06283a}
 /* ---------- 行程面板 ---------- */
-#panel{position:fixed;left:calc(var(--rail) + 20px + var(--sl));top:calc(74px + var(--st));bottom:calc(10px + var(--sb));width:350px;border-radius:20px;display:flex;flex-direction:column;z-index:15;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
+#panel{position:fixed;left:calc(var(--rail) + 20px + var(--sl));top:calc(var(--top) + var(--st));bottom:calc(10px + var(--sb));width:var(--panel);border-radius:20px;display:flex;flex-direction:column;z-index:15;transition:transform .35s cubic-bezier(.2,.8,.2,1)}
 #panel.collapsed{transform:translateX(calc(-100% - var(--rail) - 40px))}
-#openPanel{position:fixed;left:calc(var(--rail) + 20px);bottom:calc(10px + var(--sb));z-index:16;padding:10px 14px;border-radius:14px;display:none}
+#openPanel{position:fixed;left:calc(var(--rail) + 20px + var(--sl));bottom:calc(10px + var(--sb));z-index:16;padding:10px 14px;border-radius:14px;display:none}
 body.pc #openPanel{display:block}
 .ph{padding:14px 14px 10px;border-bottom:1px solid var(--line)}
 .ph .row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
@@ -96,14 +97,30 @@ body.pc #openPanel{display:block}
 .mk.hl{z-index:5!important;opacity:1}
 body.cine .mk:not(.hl){opacity:0;pointer-events:none}
 /* ---------- HUD：圖例、縮放、指北針 ---------- */
-#hud{position:fixed;right:10px;bottom:calc(22px + var(--sb));display:flex;flex-direction:column;gap:8px;z-index:12;align-items:flex-end;transition:bottom .35s,opacity .4s}
-#compass{width:46px;height:46px;border-radius:50%;display:grid;place-items:center}
-#compass svg{width:32px;height:32px}
+#hud{position:fixed;right:calc(10px + var(--sr));bottom:calc(22px + var(--sb));display:flex;flex-direction:column-reverse;flex-wrap:wrap-reverse;align-items:flex-start;align-content:flex-start;gap:8px;z-index:12;max-height:calc(100vh - var(--top) - 34px - var(--st) - var(--sb));transition:bottom .35s,opacity .4s}
+#hud>.rot{order:1}#hud>.zoom{order:2}#hud>#peg{order:3}#hud>#btnDay{order:4}#hud>#legend{order:5}
+.rot{display:flex;align-items:center;border-radius:24px;overflow:hidden}
+.rot button{width:38px;height:46px;display:grid;place-items:center;touch-action:none}
+.rot button svg{width:20px;height:20px}
+.rot button:hover,.rot button:active{background:rgba(255,255,255,.14)}
+.rot #compass{width:46px;cursor:grab;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+#compass svg{width:32px;height:32px;pointer-events:none}
+#peg{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;touch-action:none;cursor:grab;transition:background .2s,transform .2s}
+#peg svg{width:28px;height:28px;pointer-events:none}
+#peg:hover{background:rgba(255,255,255,.14)}
+#peg.on{background:var(--coral);transform:scale(1.06)}
+body.pegdrag #peg svg{opacity:.25}
+#pegGhost{position:fixed;left:0;top:0;width:48px;height:48px;margin:-46px 0 0 -24px;z-index:65;pointer-events:none;display:none;filter:drop-shadow(0 6px 6px rgba(0,0,0,.5))}
+#pegGhost svg{width:100%;height:100%}
+#pegGhost::after{content:"";position:absolute;left:50%;top:100%;width:18px;height:7px;margin-left:-9px;border-radius:50%;background:rgba(54,197,201,.75);box-shadow:0 0 0 2px rgba(255,255,255,.8)}
+body.pegdrag #pegGhost{display:block}
+body.pegdrag,body.pegdrag *{cursor:grabbing!important}
+body.placing #scene{cursor:crosshair}
 .zoom{display:flex;flex-direction:column;border-radius:14px;overflow:hidden}
 .zoom button{width:46px;height:42px;font-size:18px;line-height:1}
 .zoom button+button{border-top:1px solid var(--line)}
 .zoom #btnTilt{font-size:12px;font-weight:700;letter-spacing:.5px}
-.zoom button:hover,#compass:hover,.hb:hover{background:rgba(255,255,255,.14)}
+.zoom button:hover,.hb:hover{background:rgba(255,255,255,.14)}
 .hb{padding:9px 12px;border-radius:12px;font-size:12px;min-height:36px}
 #legend{font-size:11px;color:var(--muted);padding:8px 10px;border-radius:12px;line-height:1.7;max-width:230px}
 #legend i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
@@ -111,7 +128,7 @@ body.cine .mk:not(.hl){opacity:0;pointer-events:none}
 #legend i.dotl{width:8px;height:8px;border-radius:50%;background:var(--sea);margin:0 11px 0 5px}
 .tb.ico{font-size:17px;padding:5px 10px}
 .tb.cine{background:linear-gradient(135deg,rgba(255,122,89,.95),rgba(255,95,138,.95));font-weight:600}
-#settings{position:fixed;top:calc(64px + var(--st));right:10px;width:min(340px,calc(100vw - var(--rail) - 40px));border-radius:16px;padding:12px 12px 10px;z-index:30;display:none;max-height:calc(100vh - 90px);overflow-y:auto}
+#settings{position:fixed;top:calc(var(--top) - 10px + var(--st));right:calc(10px + var(--sr));width:min(340px,calc(100vw - var(--rail) - 40px));border-radius:16px;padding:12px 12px 10px;z-index:30;display:none;max-height:calc(100vh - 90px);overflow-y:auto}
 #settings.open{display:block}
 #settings .lh{font-size:12px;color:var(--sand);font-weight:600;margin:8px 2px 6px}
 #settings .lc{display:flex;gap:8px;align-items:center;font-size:13px;margin:8px 2px}
@@ -121,7 +138,7 @@ body.cine .mk:not(.hl){opacity:0;pointer-events:none}
 #settings .ln{font-size:11px;color:var(--muted);margin:6px 2px 0;line-height:1.55}
 #mapStatus:empty{display:none}
 #mapStatus{color:var(--sea)!important}
-#attr{position:fixed;right:10px;left:calc(var(--rail) + 24px);text-align:right;bottom:calc(4px + var(--sb));font-size:10px;color:rgba(255,255,255,.8);z-index:11;text-shadow:0 1px 2px #000;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#attr{position:fixed;right:calc(10px + var(--sr));left:calc(var(--rail) + 24px);text-align:right;bottom:calc(4px + var(--sb));font-size:10px;color:rgba(255,255,255,.8);z-index:11;text-shadow:0 1px 2px #000;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* ---------- 詳情視窗 ---------- */
 #modal{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:16px;background:rgba(3,12,24,.38);opacity:0;pointer-events:none;transition:opacity .25s}
 #modal.open{opacity:1;pointer-events:auto}
@@ -166,7 +183,7 @@ body.cine .mk:not(.hl){opacity:0;pointer-events:none}
 #lb .t{margin-top:12px;font-size:14px;max-width:760px;text-align:center}
 #lb .t small{display:block;color:#aab;font-size:12px;margin-top:4px}
 #lb button{position:absolute;top:calc(14px + var(--st));right:14px;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.15);color:#fff;font-size:20px}
-#toast{position:fixed;left:50%;top:calc(80px + var(--st));transform:translate(-50%,-10px);z-index:60;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;pointer-events:none;transition:all .3s;max-width:90vw;text-align:center}
+#toast{position:fixed;left:50%;top:calc(var(--top) + 6px + var(--st));transform:translate(-50%,-10px);z-index:60;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;pointer-events:none;transition:all .3s;max-width:90vw;text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #loading{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:var(--deep-2);transition:opacity .6s}
 #loading div{text-align:center;color:var(--muted);font-size:14px}
@@ -183,28 +200,149 @@ body.cine .bar{height:max(9vh,56px)}
 body.cine #cineExit{opacity:1;pointer-events:auto}
 #rail,#topbar,#panel,#openPanel,#attr{transition:opacity .5s,transform .35s cubic-bezier(.2,.8,.2,1)}
 body.cine #rail,body.cine #topbar,body.cine #panel,body.cine #openPanel,body.cine #hud,body.cine #attr{opacity:0;pointer-events:none}
-/* ---------- 手機 ---------- */
-@media (max-width:760px){
-  :root{--rail:58px}
+/* ---------- 街景模式：第一人稱站在路上；其他介面收起來，只留街景列與出處 ---------- */
+#streetBar{position:fixed;left:50%;bottom:calc(20px + var(--sb));transform:translate(-50%,20px);z-index:24;display:flex;align-items:center;gap:6px;padding:8px;border-radius:18px;opacity:0;pointer-events:none;transition:opacity .35s,transform .35s;max-width:calc(100vw - 16px)}
+body.street #streetBar{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+#streetBar .where{padding:0 8px 0 6px;line-height:1.25;max-width:190px}
+#streetBar .where b{display:block;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#streetBar .where small{display:block;font-size:11px;color:var(--muted);white-space:nowrap}
+#streetBar button,#streetBar a{flex:none;min-height:42px;min-width:42px;padding:0 12px;border-radius:12px;background:rgba(255,255,255,.1);font-size:13px;display:grid;place-items:center;text-decoration:none;color:#fff;white-space:nowrap}
+#streetBar button:hover,#streetBar a:hover{background:rgba(255,255,255,.2)}
+#streetBar #stL,#streetBar #stR{font-size:19px;padding:0}
+#streetBar .pri{background:var(--sea);color:#06283a;font-weight:700}
+#streetBar #stX{background:var(--coral)}
+#streetBar .pri:hover{background:#63dcdf}#streetBar #stX:hover{background:var(--coral-2)}
+body.street #rail,body.street #topbar,body.street #panel,body.street #openPanel,body.street #hud,body.street #settings{opacity:0;pointer-events:none}
+body.street #attr{left:10px;bottom:calc(2px + var(--sb))}
+body.street #scene{cursor:grab}
+body.street .mk{transform-origin:50% 100%}
+/* ---------- 中型螢幕（iPad 橫放、小筆電）：面板窄一點，圖例讓位給地圖 ---------- */
+@media (max-width:1180px){
+  :root{--panel:308px}
+  #legend{display:none}
+}
+/* ---------- 大螢幕 ---------- */
+@media (min-width:1700px){
+  :root{--panel:390px;--rail:92px}
+  html,body{font-size:16px}
+}
+/* ---------- 手機、平板直放：面板變成底部抽屜（JS 的 compact() 用同一個條件） ---------- */
+@media (max-width:900px) and (orientation:portrait),(max-width:760px) and (min-height:541px){
+  :root{--rail:58px;--top:60px}
   #rail{left:calc(6px + var(--sl));top:calc(6px + var(--st));bottom:calc(6px + var(--sb));padding:6px 4px;border-radius:16px}
   .ri{min-height:52px;padding:7px 0}
   .ri b{font-size:13px}.ri small{font-size:10px}
   .ri i{left:3px;width:4px}
-  #topbar{left:calc(var(--rail) + 12px);top:calc(6px + var(--st));right:6px;padding:6px 6px 6px 10px;gap:4px}
+  #topbar{left:calc(var(--rail) + 12px + var(--sl));top:calc(6px + var(--st));right:calc(6px + var(--sr));padding:6px 6px 6px 10px;gap:4px}
   #topbar h1{font-size:13px}
   #topbar h1 small{display:none}
   .tb{padding:6px 8px;font-size:12px}
-  #panel{left:calc(var(--rail) + 12px);right:0;width:auto;top:auto;bottom:0;height:min(50vh,460px);border-radius:20px 0 0 0;padding-bottom:var(--sb)}
+  #panel{left:calc(var(--rail) + 12px + var(--sl));right:0;width:auto;top:auto;bottom:0;height:var(--sheet);border-radius:20px 0 0 0;padding-bottom:var(--sb)}
   #panel.collapsed{transform:translateY(calc(100% - 60px - var(--sb)))}
   .ph{cursor:pointer}
   body.pc #openPanel{display:none}
-  #hud{bottom:calc(min(50vh,460px) + 10px)}
-  body.pc #hud{bottom:calc(70px + var(--sb))}
+  #hud{right:calc(6px + var(--sr));bottom:calc(var(--sheet) + 10px);max-height:calc(100vh - var(--sheet) - var(--top) - 22px - var(--st))}
+  body.pc #hud{bottom:calc(72px + var(--sb));max-height:calc(100vh - var(--top) - 90px - var(--st) - var(--sb))}
   #legend{display:none}
   .grid{grid-template-columns:1fr}
   .tb.cine{font-size:0;padding:6px 9px}.tb.cine::before{content:"▶";font-size:13px}
   .zoom button{width:42px;height:38px}
-  #attr{font-size:9px;bottom:calc(62px + var(--sb));left:calc(var(--rail) + 14px)}
+  .rot button{width:34px;height:42px}.rot #compass{width:42px}
+  #peg{width:42px;height:42px}
+  #attr{font-size:9px;bottom:calc(62px + var(--sb));left:calc(var(--rail) + 14px + var(--sl));right:calc(6px + var(--sr))}
+  body:not(.pc) #attr{bottom:calc(var(--sheet) + 1px)}
+  #settings{right:calc(6px + var(--sr));width:min(340px,calc(100vw - var(--rail) - 24px))}
   #modal{padding:0;place-items:end center}
   .card{border-radius:22px 22px 0 0;max-height:92vh}
+  #streetBar{bottom:calc(10px + var(--sb));gap:4px;padding:6px}
+  #streetBar .where small{display:none}
+  #streetBar .where{max-width:96px;padding:0 4px}
+  #streetBar button,#streetBar a{padding:0 9px;font-size:12px}
+  body.street #attr{bottom:calc(64px + var(--sb))}
+}
+/* 很窄的手機：街景列只留必要按鈕 */
+@media (max-width:400px){
+  #streetBar .where{display:none}
+  #streetBar #stG,#streetBar #stX{font-size:0}
+  #streetBar #stG::before{content:"Google ↗";font-size:12px}
+  #streetBar #stX::before{content:"離開";font-size:12px}
+  #topbar h1{font-size:12px}
+}
+/* 平板直放：螢幕夠大，字和索引籤不用縮那麼小 */
+@media (min-width:600px) and (max-width:900px) and (orientation:portrait){
+  :root{--rail:72px;--sheet:min(40vh,460px);--top:66px}
+  .ri b{font-size:15px}.ri small{font-size:11px}
+  #topbar h1{font-size:15px}
+  .tb{padding:7px 11px;font-size:13px}
+  .tb.cine{font-size:13px;padding:7px 11px}.tb.cine::before{content:none}
+  #panel{border-radius:20px 20px 0 0;right:6px}
+  .card{border-radius:22px;max-height:88vh;width:min(640px,calc(100% - 32px))}
+  #modal{place-items:center;padding:16px}
+  .grid{grid-template-columns:1fr 1fr}
+  #streetBar .where small{display:block}
+  #streetBar .where{max-width:190px}
+}
+/* ---------- 手機橫放（螢幕很矮）：側邊面板預設收起，控制鈕橫排，景點視窗改左右兩欄（JS 的 shortScreen()） ---------- */
+@media (max-height:540px) and (orientation:landscape){
+  :root{--rail:58px;--panel:min(300px,46vw);--top:52px}
+  #rail{left:calc(6px + var(--sl));top:calc(6px + var(--st));bottom:calc(6px + var(--sb));padding:5px 4px;border-radius:16px;gap:3px}
+  .ri{min-height:40px;padding:5px 0 4px}
+  .ri b{font-size:13px}.ri small{font-size:10px;line-height:1.2}
+  .ri svg{width:20px;height:20px}
+  .ri i{left:3px;width:4px;top:7px;height:18px}
+  .rsep{margin:0 8px}
+  #topbar{left:calc(var(--rail) + 12px + var(--sl));top:calc(6px + var(--st));right:calc(6px + var(--sr));padding:4px 6px 4px 12px;gap:5px;border-radius:14px}
+  #topbar h1{font-size:13px}
+  #topbar h1 small{display:none}
+  .tb{padding:5px 9px;font-size:12px;min-height:32px}
+  #panel{left:calc(var(--rail) + 12px + var(--sl));bottom:calc(6px + var(--sb));border-radius:16px}
+  #openPanel{left:calc(var(--rail) + 12px + var(--sl));bottom:calc(8px + var(--sb));padding:8px 12px}
+  .ph{padding:9px 10px 8px}.ph h2{font-size:15px}
+  .opt{margin-top:6px}.stats{margin-top:6px}
+  #hud{right:calc(8px + var(--sr));bottom:calc(16px + var(--sb));flex-direction:row-reverse;flex-wrap:nowrap;align-items:flex-end;max-height:none}
+  #legend,#btnDay{display:none}
+  .zoom{flex-direction:row}
+  .zoom button{width:42px;height:42px}
+  .zoom button+button{border-top:0;border-left:1px solid var(--line)}
+  .rot button{width:36px;height:42px}.rot #compass{width:42px}
+  #peg{width:42px;height:42px}
+  #attr{font-size:9px;bottom:calc(1px + var(--sb));left:calc(var(--rail) + 14px + var(--sl))}
+  #settings{max-height:calc(100vh - 62px)}
+  #modal{padding:8px calc(8px + var(--sr)) 8px calc(8px + var(--sl))}
+  .card{width:min(940px,100%);height:calc(100vh - 16px);max-height:none;display:grid;grid-template-columns:minmax(0,47%) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;overflow:hidden}
+  .card .car{grid-column:1;grid-row:1;min-height:0;background:rgba(0,0,0,.25)}
+  .card .slides{border-radius:0;height:100%}
+  .card .slide{aspect-ratio:auto;height:100%}
+  .card .thumbs{grid-column:1;grid-row:2;padding:6px 8px;background:rgba(0,0,0,.25)}
+  .card .thumbs button{flex:0 0 52px;height:36px}
+  .card .cb{grid-column:2;grid-row:1/3;overflow-y:auto;min-height:0;padding:12px 14px 14px;-webkit-overflow-scrolling:touch}
+  .opt button{min-height:30px;padding:5px 9px}
+  .cb h2{font-size:18px}
+  .grid{gap:6px;margin-top:8px}
+  .grid div{padding:7px 10px}
+  body.cine .bar{height:30px}
+  #cineExit{top:38px}
+  #cineSub{bottom:calc(100% + 10px)}
+  #cineSub b{font-size:22px}
+  #streetBar{bottom:calc(8px + var(--sb));padding:5px;gap:4px}
+  #streetBar button,#streetBar a{min-height:38px;min-width:38px}
+  #streetBar .where small{display:none}
+  body.street #attr{left:auto}
+}
+/* 支援動態視窗高度的瀏覽器（手機網址列伸縮）改用 dvh，按鈕不會被網址列蓋住 */
+@supports (height:100dvh){
+  #scene{height:100dvh}
+  .card{max-height:calc(100dvh - 32px)}
+  #hud{max-height:calc(100dvh - var(--top) - 34px - var(--st) - var(--sb))}
+  @media (max-width:900px) and (orientation:portrait),(max-width:760px) and (min-height:541px){
+    :root{--sheet:min(46dvh,440px)}
+    .card{max-height:92dvh}
+    #hud{max-height:calc(100dvh - var(--sheet) - var(--top) - 22px - var(--st))}
+    body.pc #hud{max-height:calc(100dvh - var(--top) - 90px - var(--st) - var(--sb))}
+  }
+  @media (min-width:600px) and (max-width:900px) and (orientation:portrait){ :root{--sheet:min(40dvh,460px)} .card{max-height:88dvh} }
+  @media (max-height:540px) and (orientation:landscape){
+    .card{height:calc(100dvh - 16px);max-height:none}
+    #hud{max-height:none}
+  }
 }
